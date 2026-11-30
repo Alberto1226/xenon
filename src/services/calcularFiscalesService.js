@@ -1,27 +1,27 @@
 /**
  * Servicio Centralizado de Cálculo Fiscal de Pedimentos
  * 
- * DECISIONES VALIDADAS CON CONTADOR (17 Nov 2026):
+ * DECISIONES VALIDADAS CON CONTADOR (Nov 2026):
  * 1️⃣ IVA 100% ACREDITABLE - Se EXCLUYE del costo de inventario
- * 2️⃣ HONORARIOS AGENTE - Vienen de CFDI (NO fórmula %)
- * 3️⃣ PAGOS NEGATIVOS - Válidos (devoluciones de anticipo)
- * 4️⃣ MÚLTIPLES UUIDs - Permitidos (Pedimento 3 tiene 4 UUIDs)
- * 5️⃣ MÉTODO PEPS - Obligatorio (Art. 41 LISR)
+ * 2️⃣ VALOR BASE = Precio Pagado en MXN (Valor Comercial). 
+ *    NO usar Valor en Aduana como base porque ya incluye fletes y seguros (evita duplicidad).
+ * 3️⃣ VALOR EN ADUANA = Valor Comercial MXN + Fletes + Seguros + Otros Incrementables
+ * 4️⃣ HONORARIOS AGENTE - Vienen de CFDI (NO fórmula %)
+ * 5️⃣ PAGOS NEGATIVOS - Válidos (devoluciones de anticipo)
+ * 6️⃣ MÚLTIPLES UUIDs - Permitidos
+ * 7️⃣ MÉTODO PEPS - Obligatorio (Art. 41 LISR)
  * 
  * FÓRMULA DE CÁLCULO (SIN IVA):
  * 
- * Costo Total Inventario = Valor Comercial + Gastos Costo + Impuestos (DTA/PRV/IGI/CNT) + Honorarios
- *                        (SIN incluir IVA que es 100% acreditable)
- * 
- * PRUEBA MATEMÁTICA - Pedimento 1:
- *   Valor Comercial:          $1,213,780.62 MXN
- *   + Seguros/Fletes/Otros:      $64,511.00 MXN
- *   + Impuestos (DTA/PRV/IGI):  $135,713.00 MXN
- *   + Honorarios Agente:         $21,253.39 MXN
- *   ─────────────────────────────────────────
- *   = Costo Inventario:        $1,435,257.99 MXN ✅
- *   
- *   ❌ NO incluir IVA:            $226,241.00 MXN (es 100% acreditable)
+ * Costo Total Inventario = Valor Comercial MXN (Imp. Precio Pagado)
+ *                        + Fletes Internacionales y Terrestres (Incrementables SAT)
+ *                        + Seguros de Transporte (Incrementables SAT)
+ *                        + Otros Incrementables SAT
+ *                        + Impuestos Aduanales Deducibles (DTA + PRV + IGI + CNT)
+ *                        + Honorarios y Maniobras de Agencia Aduanal (con CFDI)
+ *                        + Otros Gastos Indirectos Comprobados
+ *                        + Gastos Adicionales Directos por Partida
+ *                        - EXCLUIDO: IVA de Importación (100% Acreditable)
  */
 
 export function calcularCostosFiscales(pedimento, metodologia = "ad-valorem", factor_fijo = 0) {
@@ -34,7 +34,9 @@ export function calcularCostosFiscales(pedimento, metodologia = "ad-valorem", fa
         throw new Error("El tipo de cambio debe ser mayor a cero");
     }
 
-    // 1. TOTAL COMPRA COMERCIAL EN MXN (Tomando montos directos en MXN del pedimento SAT)
+    // 1. TOTAL COMPRA COMERCIAL EN MXN (Precio Pagado en MXN según factura del proveedor)
+    // Se toma 'importe_precio_pagado_mxn' o (cantidad * precio_compra_usd * tc).
+    // NO se prioriza 'valor_aduana_partida_mxn' para evitar duplicar incrementables.
     let totalCompraMXN = 0;
     let totalPiezas = 0;
 
@@ -42,18 +44,17 @@ export function calcularCostosFiscales(pedimento, metodologia = "ad-valorem", fa
         const cant = parseFloat(item.cantidad) || 0;
         const precioUSD = parseFloat(item.precio_compra_usd) || 0;
         
-        // Priorizar el valor en pesos (MXN) ya liquidado en el pedimento SAT
-        const vAduanaMxn = parseFloat(item.valor_aduana_partida_mxn) || 0;
         const vPagadoMxn = parseFloat(item.importe_precio_pagado_mxn) || 0;
+        const vAduanaMxn = parseFloat(item.valor_aduana_partida_mxn) || 0;
         let valorPartidaMXN = 0;
 
-        if (vAduanaMxn > 0) {
-            valorPartidaMXN = vAduanaMxn;
-        } else if (vPagadoMxn > 0) {
+        if (vPagadoMxn > 0) {
             valorPartidaMXN = vPagadoMxn;
-        } else {
-            // Fallback de respaldo en caso de registros manuales sin desglose MXN
+        } else if (cant > 0 && precioUSD > 0) {
             valorPartidaMXN = cant * precioUSD * tc;
+        } else if (vAduanaMxn > 0) {
+            // Fallback de respaldo exclusivamente si no hay precio pagado ni precio USD
+            valorPartidaMXN = vAduanaMxn;
         }
 
         if (cant <= 0 || (precioUSD <= 0 && valorPartidaMXN <= 0)) {
@@ -68,12 +69,18 @@ export function calcularCostosFiscales(pedimento, metodologia = "ad-valorem", fa
         throw new Error("El pedimento no tiene partidas válidas para el cálculo");
     }
 
-    // 2. GASTOS INDIRECTOS DEDUCIBLES (SIN IVA)
+    // 2. INCREMENTABLES E INDIRECTOS DEDUCIBLES (SIN IVA)
     const g = pedimento.gastos_importacion || {};
     const cont = pedimento.contribuciones_sat || {};
     const inc = pedimento.incrementables_sat || {};
 
-    // 2A. IMPUESTOS DEDUCIBLES (DTA + PRV + IGI - SIN IVA)
+    // 2A. INCREMENTABLES SAT (Fletes + Seguros + Otros Incrementables)
+    let fletes = parseFloat(inc.fletes) || parseFloat(g.Flete) || 0;
+    let seguros = parseFloat(inc.seguros) || parseFloat(g.Seguro) || parseFloat(g.Seguridad) || 0;
+    let otrosIncrementables = parseFloat(inc.otros) || 0;
+    const totalIncrementables = fletes + seguros + otrosIncrementables;
+
+    // 2B. IMPUESTOS DEDUCIBLES (DTA + PRV + IGI + CNT - SIN IVA)
     let dta = parseFloat(cont.dta) || 0;
     let prv = parseFloat(cont.prv) || 0;
     let igi = parseFloat(cont.igi) || 0;
@@ -89,30 +96,36 @@ export function calcularCostosFiscales(pedimento, metodologia = "ad-valorem", fa
     // ✅ IVA EXCLUIDO (100% acreditable según Ley IVA Art. 4-5 y NIF C-4)
     const ivaSat = parseFloat(cont.iva) || parseFloat(cont.iva_acreditable) || 0;
 
-    // 2B. FLETES Y SEGUROS (Incrementables SAT)
-    let fletes = parseFloat(g.Flete) || parseFloat(inc.fletes) || 0;
-    let seguros = parseFloat(g.Seguro) || parseFloat(g.Seguridad) || parseFloat(inc.seguros) || 0;
-
     // 2C. HONORARIOS DEL AGENTE ADUANAL
-    let totalHonorarios = parseFloat(g.Agente_Aduanal) || 0;
+    let totalHonorarios = 0;
+    if (Array.isArray(g.honorarios_agente) && g.honorarios_agente.length > 0) {
+        totalHonorarios = g.honorarios_agente.reduce((acc, h) => acc + (parseFloat(h.importe) || 0), 0);
+    } else {
+        totalHonorarios = parseFloat(g.Agente_Aduanal) || 0;
+    }
 
-    // 2D. OTROS GASTOS INDIRECTOS (Maniobras, demoras, honorarios extra o devoluciones negativas de anticipo)
-    let otros = 0;
+    // 2D. OTROS GASTOS INDIRECTOS COMPROBADOS (Maniobras, demoras, facturas extras o devoluciones)
+    let otrosGastosIndirectos = 0;
     let countUUIDs = 0;
+
+    if (g.gastos_costo && Array.isArray(g.gastos_costo) && g.gastos_costo.length > 0) {
+        // Gastos clasificados en gastos_costo que no sean fletes ni seguros ya contabilizados
+        otrosGastosIndirectos += g.gastos_costo
+            .filter(x => x.tipo !== 'FLETE' && x.tipo !== 'SEGUROS')
+            .reduce((acc, x) => acc + (parseFloat(x.importe) || 0), 0);
+    }
 
     if (g.otros && Array.isArray(g.otros) && g.otros.length > 0) {
         for (const o of g.otros) {
-            otros += (parseFloat(o.monto) || 0);
+            otrosGastosIndirectos += (parseFloat(o.monto) || 0);
             if (o.uuid_cfdi || (o.factura && o.factura.uuid)) {
                 countUUIDs++;
             }
         }
-    } else {
-        otros = parseFloat(inc.otros) || 0;
     }
 
-    // ✅ TOTAL DE GASTOS A PRORRATEAR (SIN IVA)
-    const totalIndirectos = totalImpuestosDeducibles + seguros + fletes + totalHonorarios + otros;
+    // ✅ TOTAL DE GASTOS E INCREMENTABLES A PRORRATEAR (SIN IVA)
+    const totalIndirectos = totalIncrementables + totalImpuestosDeducibles + totalHonorarios + otrosGastosIndirectos;
 
     // 3. DISTRIBUIR POR METODOLOGÍA
     
@@ -123,29 +136,28 @@ export function calcularCostosFiscales(pedimento, metodologia = "ad-valorem", fa
             : (itemRaw && itemRaw._doc ? { ...itemRaw._doc } : { ...itemRaw });
 
         const cant = parseFloat(item.cantidad) || 1;
-        
-        // Priorizar el valor en pesos (MXN) directo del pedimento SAT sin recalcular con TC
-        const vAduanaMxn = parseFloat(item.valor_aduana_partida_mxn) || 0;
+        const precioUSD = parseFloat(item.precio_compra_usd) || 0;
         const vPagadoMxn = parseFloat(item.importe_precio_pagado_mxn) || 0;
+        const vAduanaMxn = parseFloat(item.valor_aduana_partida_mxn) || 0;
         let valorPartidaMXN = 0;
 
-        if (vAduanaMxn > 0) {
-            valorPartidaMXN = vAduanaMxn;
-        } else if (vPagadoMxn > 0) {
+        if (vPagadoMxn > 0) {
             valorPartidaMXN = vPagadoMxn;
-        } else {
-            valorPartidaMXN = cant * (parseFloat(item.precio_compra_usd) || 0) * tc;
+        } else if (cant > 0 && precioUSD > 0) {
+            valorPartidaMXN = cant * precioUSD * tc;
+        } else if (vAduanaMxn > 0) {
+            valorPartidaMXN = vAduanaMxn;
         }
 
         const precioBaseMXN = cant > 0 ? (valorPartidaMXN / cant) : 0;
         let costoFiscalUnitario = 0;
 
         if (metodologia === 'ad-valorem') {
-            // Prorrateo Ad-Valorem (por valor de importación - SAT)
-            // Factor = Gastos Totales / Valor Compra Comercial
+            // Prorrateo Ad-Valorem (por valor comercial de compra - SAT)
+            // Factor = Gastos Totales / Valor Compra Comercial (Precio Pagado)
             // Costo Unitario = Precio Base * (1 + Factor)
             
-            const factor = totalIndirectos / totalCompraMXN;
+            const factor = totalCompraMXN > 0 ? (totalIndirectos / totalCompraMXN) : 0;
             costoFiscalUnitario = precioBaseMXN * (1 + factor);
             
         } else if (metodologia === 'unitario') {
@@ -153,19 +165,16 @@ export function calcularCostosFiscales(pedimento, metodologia = "ad-valorem", fa
             // Gasto por Pieza = Gastos Totales / Cantidad Total
             // Costo Unitario = Precio Base + Gasto por Pieza
             
-            const gastoPorPieza = totalIndirectos / totalPiezas;
+            const gastoPorPieza = totalPiezas > 0 ? (totalIndirectos / totalPiezas) : 0;
             costoFiscalUnitario = precioBaseMXN + gastoPorPieza;
             
         } else if (metodologia === 'mixto') {
-            // Prorrateo Mixto (separar impuestos+agente por valor, flete+seguridad por cantidad)
-            // Lógica: Maniobras y honorarios van por valor (ad-valorem)
-            //         Fletes, seguros y otros van por cantidad (unitario)
-            
+            // Prorrateo Mixto (impuestos + agente por valor; fletes, seguros, otros por cantidad)
             const gastosValor = totalImpuestosDeducibles + totalHonorarios;
-            const factorValor = gastosValor / totalCompraMXN;
+            const factorValor = totalCompraMXN > 0 ? (gastosValor / totalCompraMXN) : 0;
             
-            const gastosCantidad = seguros + fletes + otros;
-            const gastoPorPieza = gastosCantidad / totalPiezas;
+            const gastosCantidad = totalIncrementables + otrosGastosIndirectos;
+            const gastoPorPieza = totalPiezas > 0 ? (gastosCantidad / totalPiezas) : 0;
 
             costoFiscalUnitario = (precioBaseMXN * (1 + factorValor)) + gastoPorPieza;
             
@@ -195,22 +204,30 @@ export function calcularCostosFiscales(pedimento, metodologia = "ad-valorem", fa
     });
 
     // 4. RETORNO CON AUDITORÍA COMPLETA
+    const valorAduanaTotal = totalCompraMXN + totalIncrementables;
+    const costoTotalInventario = totalCompraMXN + totalIndirectos;
     
     return {
         productos: productosCalculados,
         auditoria: {
             // Componentes del cálculo
             valor_compra_comercial_mxn: Math.round(totalCompraMXN * 100) / 100,
+            valor_aduana_sat_mxn: Math.round(valorAduanaTotal * 100) / 100,
             
             gastos_desglosados: {
+                incrementables_sat: {
+                    fletes: fletes,
+                    seguros: seguros,
+                    otros: otrosIncrementables,
+                    total: Math.round(totalIncrementables * 100) / 100
+                },
                 impuestos_deducibles: totalImpuestosDeducibles,
                 impuestos_detalle: { dta, prv, igi, cnt },
-                seguros: seguros,
-                fletes: fletes,
                 honorarios_agente: totalHonorarios,
-                otros: otros,
+                otros_gastos_indirectos: otrosGastosIndirectos,
                 total_a_prorratear: Math.round(totalIndirectos * 100) / 100
             },
+            costo_total_inventario: Math.round(costoTotalInventario * 100) / 100,
             
             // Exclusión de IVA ✅
             iva_acreditable_excluido: Math.round(ivaSat * 100) / 100,
@@ -224,9 +241,12 @@ export function calcularCostosFiscales(pedimento, metodologia = "ad-valorem", fa
             factor_prorrateo: totalCompraMXN > 0 ? Math.round((totalIndirectos / totalCompraMXN * 100) * 100) / 100 : 0,
             
             // Fórmula aplicada (documentación)
-            formula: `Costo = Precio Base + Prorrateo Gastos (${metodologia})\n` +
-                     `Costo Total Inventario = Valor Comercial + Gastos Costo + Impuestos (DTA/PRV/IGI/CNT) + Honorarios\n` +
-                     `✅ Excluir IVA ($${ivaSat.toFixed(2)}) - 100% acreditable (Ley IVA Art. 4-5, NIF C-4)`
+            formula: `Costo Total Inventario = Valor Comercial MXN ($${totalCompraMXN.toFixed(2)})\n` +
+                     `+ Fletes ($${fletes.toFixed(2)}) + Seguros ($${seguros.toFixed(2)}) + Otros Incrementables ($${otrosIncrementables.toFixed(2)})\n` +
+                     `  ↳ [Suma = Valor en Aduana SAT: $${valorAduanaTotal.toFixed(2)}]\n` +
+                     `+ Impuestos DTA/PRV/IGI/CNT ($${totalImpuestosDeducibles.toFixed(2)})\n` +
+                     `+ Honorarios Agente ($${totalHonorarios.toFixed(2)}) + Otros Gastos ($${otrosGastosIndirectos.toFixed(2)})\n` +
+                     `✅ Excluido: IVA de Importación ($${ivaSat.toFixed(2)}) - 100% Acreditable (Ley IVA Art. 4-5, NIF C-4)`
         }
     };
 }

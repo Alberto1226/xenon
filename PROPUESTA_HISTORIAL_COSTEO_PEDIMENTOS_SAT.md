@@ -13,10 +13,13 @@ Se plantea el desarrollo del reporte oficial **"Historial y Costeo de Pedimentos
 
 Este módulo proporcionará a la Dirección, Contabilidad y Comercio Exterior una **herramienta integral de auditoría, trazabilidad y costeo fiscal** que consolidará **el 100% de los datos capturados en los pedimentos**:
 1. **Identificación Aduanera SAT:** Número de pedimento oficial (15 dígitos), clave (`A1`), patente, aduana de despacho, régimen (`IMD`), COVE y datos del proveedor internacional.
-2. **Valores Base y Tipo de Cambio:** Tipo de cambio oficial liquidado, valor comercial en USD y valor en aduana en MXN.
-3. **Contribuciones e Incrementables SAT:** DTA, PRV, IGI, CNT, Fletes y Seguros (M3), desglosando el IVA de importación 100% acreditable (excluido del costo fiscal).
-4. **Gastos Indirectos y Bitácora de Comprobantes:** Honorarios de Agente Aduanal (con UUID obligatorio), maniobras, gastos extraordinarios y **devoluciones / reembolsos (saldos negativos)** debidamente respaldados con CFDI / factura y RFC.
-5. **Partidas y Productos con Costeo Fiscal Unitario:** Secuencia de partidas, fracción arancelaria, NICO, SKU, descripción, cantidad de piezas, precio de compra en USD, gastos directos por partida y el **Costo Fiscal Unitario MXN definitivo prorrateado (bajo método PEPS - Art. 41 LISR)**.
+2. **Valores Base y Tipo de Cambio:** Tipo de cambio oficial liquidado, valor comercial en USD, importe de precio pagado (MXN) y valor en aduana en MXN.
+3. **Contribuciones e Incrementables SAT:** DTA, PRV, IGI, CNT, Fletes, Seguros y Otros Incrementables (M3), desglosando el IVA de importación 100% acreditable (excluido del costo fiscal).
+4. **Fórmula Oficial de Costeo (Sin Duplicidad de Incrementables):**
+   - **Costo Total Inventario =** Valor Comercial en MXN (Imp. Precio Pagado Total) + Fletes + Seguros + Otros Incrementables SAT + Impuestos Deducibles (DTA+PRV+IGI+CNT) + Honorarios Agente Aduanal + Otros Gastos Indirectos Comprobados + Gastos Directos por Partida.
+   - *Regla Aduanal:* `Valor Comercial en MXN + Fletes + Seguros + Otros Incrementables = VALOR EN ADUANA SAT`.
+5. **Gastos Indirectos y Bitácora de Comprobantes:** Honorarios de Agente Aduanal (con UUID obligatorio), maniobras, gastos extraordinarios y **devoluciones / reembolsos (saldos negativos)** debidamente respaldados con CFDI / factura y RFC.
+6. **Partidas y Productos con Costeo Fiscal Unitario:** Secuencia de partidas, fracción arancelaria, NICO, SKU, descripción, cantidad de piezas, precio de compra en USD, gastos directos por partida y el **Costo Fiscal Unitario MXN definitivo prorrateado (bajo método PEPS - Art. 41 LISR)**.
 
 ---
 

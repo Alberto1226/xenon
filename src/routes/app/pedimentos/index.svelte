@@ -1039,15 +1039,19 @@
   function calcularCostoBase(item, tc) {
     if (!item) return 0;
     const cant = parseFloat(item.cantidad) || 1;
-    const vAduana = parseFloat(item.valor_aduana_partida_mxn);
-    if (vAduana > 0 && cant > 0) {
-      return vAduana / cant;
-    }
     const vPagado = parseFloat(item.importe_precio_pagado_mxn);
     if (vPagado > 0 && cant > 0) {
       return vPagado / cant;
     }
-    return (parseFloat(item.precio_compra_usd) || 0) * (parseFloat(tc) || 1);
+    const precioUSD = parseFloat(item.precio_compra_usd) || 0;
+    if (precioUSD > 0 && cant > 0) {
+      return precioUSD * (parseFloat(tc) || 1);
+    }
+    const vAduana = parseFloat(item.valor_aduana_partida_mxn);
+    if (vAduana > 0 && cant > 0) {
+      return vAduana / cant;
+    }
+    return 0;
   }
 
   function calcularGastoDirecto(item) {
@@ -1097,6 +1101,12 @@
     return g.Seguro || g.Seguridad || inc.seguros || 0;
   }
 
+  function obtenerOtrosIncrementables(ped) {
+    if (!ped) return 0;
+    const inc = ped.incrementables_sat || {};
+    return parseFloat(inc.otros) || 0;
+  }
+
   function obtenerHonorarios(ped) {
     if (!ped) return 0;
     const g = ped.gastos_importacion || {};
@@ -1109,15 +1119,12 @@
   function obtenerOtrosIndirectos(ped) {
     if (!ped) return 0;
     const g = ped.gastos_importacion || {};
-    const inc = ped.incrementables_sat || {};
     let suma = 0;
     if (g.gastos_costo && Array.isArray(g.gastos_costo) && g.gastos_costo.length > 0) {
       suma += g.gastos_costo.filter(x => x.tipo !== 'FLETE' && x.tipo !== 'SEGUROS').reduce((acc, x) => acc + (parseFloat(x.importe) || 0), 0);
     }
     if (g.otros && Array.isArray(g.otros) && g.otros.length > 0) {
       suma += g.otros.reduce((acc, curr) => acc + (parseFloat(curr.monto) || 0), 0);
-    } else if (suma === 0) {
-      suma = inc.otros || 0;
     }
     return suma;
   }
@@ -1144,13 +1151,14 @@
     return ivaImp || parseFloat(cont.iva) || parseFloat(cont.iva_acreditable) || 0;
   }
 
-  // Sumatoria total de gastos indirectos de un pedimento a prorratear (SIN IVA)
+  // Sumatoria total de gastos e incrementables de un pedimento a prorratear (SIN IVA)
   function sumarGastosIndirectos(ped) {
     if (!ped) return 0;
     return (
-      obtenerImpuestosDeducibles(ped) +
       obtenerFletes(ped) +
       obtenerSeguros(ped) +
+      obtenerOtrosIncrementables(ped) +
+      obtenerImpuestosDeducibles(ped) +
       obtenerHonorarios(ped) +
       obtenerOtrosIndirectos(ped)
     );
@@ -3243,9 +3251,14 @@
         <div class="card p-3 mb-4" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
           <h5 class="font-bold text-dark mb-2">Composición del Costo Total de Inventario</h5>
           <div class="p-3 bg-white rounded font-mono text-small border" style="color: #0f172a; line-height: 1.8;">
-            <div><strong>Costo Total Inventario</strong> = Valor Comercial en MXN (Valor en Aduana SAT)</div>
-            <div class="ps-3">+ Fletes Internacionales y Terrestres (Incrementables SAT)</div>
-            <div class="ps-3">+ Seguros de Transporte (Incrementables SAT)</div>
+            <div><strong>Costo Total Inventario</strong> = Valor Comercial en MXN (el dato capturado en Imp. Precio Pagado MXN &ndash; Total)</div>
+            <div class="ps-3 text-primary">+ Fletes Internacionales y Terrestres (Incrementables SAT)</div>
+            <div class="ps-3 text-primary">+ Seguros de Transporte (Incrementables SAT)</div>
+            <div class="ps-3 text-primary">+ Otros Incrementables SAT</div>
+            <div class="p-2 my-2 bg-light rounded text-muted ps-3 border-start border-3 border-info" style="font-size: 0.85rem;">
+              <span class="badge bg-info text-dark me-2">SAT / Ley Aduanera</span>
+              La suma de <strong>Valor Comercial en MXN + Fletes + Seguros + Otros Incrementables</strong> equivale al <strong>VALOR EN ADUANA</strong>.
+            </div>
             <div class="ps-3">+ Impuestos Aduanales Deducibles (DTA + PRV + IGI + CNT)</div>
             <div class="ps-3">+ Honorarios y Maniobras de Agencia Aduanal (con CFDI)</div>
             <div class="ps-3">+ Otros Gastos Indirectos Comprobados</div>

@@ -60,6 +60,7 @@ export async function obtenerDatosReportePedimentos({
     // 4. Variables de consolidación para KPIs
     let totalPiezas = 0;
     let totalPartidas = 0;
+    let totalValorComercialMXN = 0;
     let totalValorAduanaMXN = 0;
     let totalValorComercialUSD = 0;
     let totalImpuestosDeducibles = 0;
@@ -190,12 +191,15 @@ export async function obtenerDatosReportePedimentos({
             });
         }
 
-        // Total indirectos neto a prorratear (Fletes + Seguros + Impuestos + Agente + Gastos Brutos + Devoluciones [-])
+        // Gastos indirectos netos externos a aduana (Impuestos + Agente + Gastos Brutos + Devoluciones [-])
         const otrosIndirectosNeto = otrosGastosBrutos + devolucionesReembolsos;
-        const totalIndirectosNetos = fletes + seguros + otrosIncrementables + impuestosDeducibles + agenteAduanal + otrosIndirectosNeto;
+        const gastosExternosAduana = impuestosDeducibles + agenteAduanal + otrosIndirectosNeto;
+        // Total indirectos e incrementables a prorratear sobre el Precio Pagado (Valor Comercial):
+        const totalIndirectosNetos = totalIncrementablesPed + gastosExternosAduana;
 
         // Procesar Partidas y Productos
         let piezasPed = 0;
+        let valorComercialPedMXN = 0;
         let valorAduanaPedMXN = 0;
         let valorComercialPedUSD = 0;
         let gastosDirectosPartidasPed = 0;
@@ -205,7 +209,8 @@ export async function obtenerDatosReportePedimentos({
             const cant = parseFloat(part.cantidad) || 0;
             const precioUSD = parseFloat(part.precio_compra_usd) || 0;
             const totalUSD = cant * precioUSD;
-            const valorAduanaPartidaMXN = parseFloat(part.valor_aduana_partida_mxn) || (totalUSD * tc);
+            const importePrecioPagadoMXN = parseFloat(part.importe_precio_pagado_mxn) || (totalUSD * tc);
+            const valorAduanaPartidaMXN = parseFloat(part.valor_aduana_partida_mxn) || importePrecioPagadoMXN;
             const costoFiscalUnitarioMXN = parseFloat(part.costo_fiscal_unitario_mxn) || 0;
             const costoFiscalTotalPartida = costoFiscalUnitarioMXN * cant;
 
@@ -216,6 +221,7 @@ export async function obtenerDatosReportePedimentos({
             }
 
             piezasPed += cant;
+            valorComercialPedMXN += importePrecioPagadoMXN;
             valorAduanaPedMXN += valorAduanaPartidaMXN;
             valorComercialPedUSD += totalUSD;
             gastosDirectosPartidasPed += gastosDirectosPartida;
@@ -238,6 +244,7 @@ export async function obtenerDatosReportePedimentos({
                 unidad: part.unidad_medida || 'Pza',
                 precio_compra_usd: precioUSD,
                 valor_comercial_usd: Math.round(totalUSD * 100) / 100,
+                importe_precio_pagado_mxn: Math.round(importePrecioPagadoMXN * 100) / 100,
                 valor_aduana_partida_mxn: Math.round(valorAduanaPartidaMXN * 100) / 100,
                 gastos_directos_partida_mxn: Math.round(gastosDirectosPartida * 100) / 100,
                 costo_fiscal_unitario_mxn: Math.round(costoFiscalUnitarioMXN * 100) / 100,
@@ -262,14 +269,18 @@ export async function obtenerDatosReportePedimentos({
         const valorAduanaFinalPed = parseFloat(ped.valor_aduana_mxn) > 0 ? parseFloat(ped.valor_aduana_mxn) : valorAduanaPedMXN;
         const valorDolaresFinalPed = parseFloat(ped.valor_dolares) > 0 ? parseFloat(ped.valor_dolares) : valorComercialPedUSD;
         
-        // Costo Fiscal Total del Pedimento
+        // Costo Fiscal Total del Pedimento:
+        // Si no se han calculado partidas, calcular por:
+        // Valor Aduana + Impuestos Deducibles + Honorarios + Otros Indirectos + Gastos Directos
+        // (Sin volver a sumar fletes/seguros/incrementables que ya integran el Valor en Aduana)
         const costoFiscalTotalPed = costoFiscalTotalPartidasPed > 0 
             ? costoFiscalTotalPartidasPed 
-            : (valorAduanaFinalPed + totalIndirectosNetos + gastosDirectosPartidasPed);
+            : (valorAduanaFinalPed + gastosExternosAduana + gastosDirectosPartidasPed);
 
         // Sumatorias para KPIs Globales
         totalPiezas += piezasPed;
         totalPartidas += partidasPed.length;
+        totalValorComercialMXN += valorComercialPedMXN;
         totalValorAduanaMXN += valorAduanaFinalPed;
         totalValorComercialUSD += valorDolaresFinalPed;
         totalImpuestosDeducibles += impuestosDeducibles;
@@ -295,6 +306,7 @@ export async function obtenerDatosReportePedimentos({
             proveedor_tax_id: (ped.proveedor && ped.proveedor.tax_id) ? ped.proveedor.tax_id : '',
             proveedor_pais: (ped.proveedor && ped.proveedor.pais) ? ped.proveedor.pais : 'CHN',
             valor_comercial_usd: Math.round(valorDolaresFinalPed * 100) / 100,
+            valor_comercial_mxn: Math.round(valorComercialPedMXN * 100) / 100,
             valor_aduana_mxn: Math.round(valorAduanaFinalPed * 100) / 100,
             
             // Impuestos e Incrementables
@@ -330,6 +342,7 @@ export async function obtenerDatosReportePedimentos({
         total_partidas: totalPartidas,
         total_piezas: totalPiezas,
         total_valor_comercial_usd: Math.round(totalValorComercialUSD * 100) / 100,
+        total_valor_comercial_mxn: Math.round(totalValorComercialMXN * 100) / 100,
         total_valor_aduana_mxn: Math.round(totalValorAduanaMXN * 100) / 100,
         total_impuestos_deducibles: Math.round(totalImpuestosDeducibles * 100) / 100,
         total_gastos_indirectos_netos: Math.round(totalGastosIndirectosNetos * 100) / 100,

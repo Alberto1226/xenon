@@ -35,6 +35,7 @@ var schema = new Schema({
         apartados: { type: Number, default: 0 },
     },
     folios: [],//     Folios involucrados en el movimiento, ejemplos: inyeccion ,
+    observacion: { type: String, default: '' },//   motivo del ajuste (ej. sobre-escritura de inventario desde la API)
     correccion_salida_duplicada: {
         salidas: [{ type: Schema.Types.ObjectId, ref: 'Producto_snaplog' }]
     }

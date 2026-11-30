@@ -57,8 +57,11 @@ function checar_correcto() {
   .indice {
     color: gray;
   }
-  .row {
+  .fila {
     display: flex;
+  }
+  .row {
+    display: block;
     background: white;
     border: 1px solid #dadada;
     margin: 1px;
@@ -159,9 +162,32 @@ function checar_correcto() {
   .icono{
     font-size: smaller;
   }
+  .observacion{
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 4px 0 0 calc(3% + 11px);
+    padding: 3px 10px;
+    max-width: 85%;
+    background: #f5f7fa;
+    border-left: 3px solid #194d82;
+    border-radius: 4px;
+    color: #555;
+    font-size: .85em;
+  }
+  .observacion .material-icons{
+    font-size: 1.1em;
+    color: #194d82;
+  }
+  .observacion_texto{
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 </style>
 
 <div class="row">
+<div class="fila">
 
   <div class="indice col3 margen-vertical">{indice + 1 + (step*(pagina_actual-1))})</div>
 
@@ -170,11 +196,8 @@ function checar_correcto() {
   <i class="material-icons escribir">create</i>
   </div>
 
-  <div class="col10 centrado folio" title="folio">
-    
-<br>
-
-    
+  <div class="col10 centrado folio" title="Usuario que realizó el ajuste">
+    {item.usuario && item.usuario.nombre ? item.usuario.nombre : ""}
     <br />
     <div class="centrado fecha" title={"fecha :"+fecha_formateada}>{fecha_humana}</div>
   </div>
@@ -222,5 +245,14 @@ function checar_correcto() {
   <div class="col10 centrado margen-vertical  no_select sin_importancia" title="">
     {item.inventario_despues.apartados}
   </div>
+
+</div>
+
+  {#if item.observacion}
+    <div class="observacion" title={item.observacion}>
+      <i class="material-icons">notes</i>
+      <span class="observacion_texto"><b>Observación:</b> {item.observacion}</span>
+    </div>
+  {/if}
 
 </div>

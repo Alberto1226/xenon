@@ -117,6 +117,14 @@ var schema = new Schema({
         producto: { type: Schema.Types.ObjectId, ref: 'Producto', required: true },
         fraccion_arancelaria: { type: String, default: '' },
         cantidad: { type: Number, required: true, default: 0 },
+        cantidad_facturada: { type: Number, default: 0 },
+        descargos: [{
+            factura_id: { type: Schema.Types.ObjectId, ref: 'Factura' },
+            pedido_id: { type: Schema.Types.ObjectId, ref: 'Pedido' },
+            cantidad: { type: Number, required: true },
+            fecha: { type: Date, default: Date.now },
+            tipo: { type: String, enum: ['facturacion', 'cancelacion', 'ajuste'], default: 'facturacion' }
+        }],
         unidad_medida: { type: String, default: 'pza' },
         precio_compra_usd: { type: Number, required: true, default: 0 },
         costo_fiscal_unitario_mxn: { type: Number, default: 0 },

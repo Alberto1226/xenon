@@ -116,8 +116,18 @@ export function prepararConceptosCFDI(pedido, preparacion) {
             throw new Error(`El desglose fiscal del producto ${producto.nombre || indice + 1} requiere revisión.`);
         }
 
-        if (clasificacion.origen === "importado" && !/^\d{15}$/.test(String(clasificacion.numero_pedimento || "").replace(/\D/g, ""))) {
-            throw new Error(`El pedimento del producto ${producto.nombre || indice + 1} no tiene los 15 dígitos requeridos.`);
+        if (clasificacion.origen === "importado") {
+            const pedimentosAValidar = Array.isArray(clasificacion.pedimentos) && clasificacion.pedimentos.length > 0
+                ? clasificacion.pedimentos
+                : (clasificacion.numero_pedimento ? [{ numero_pedimento: clasificacion.numero_pedimento }] : []);
+            if (pedimentosAValidar.length === 0) {
+                throw new Error(`Selecciona al menos un pedimento para el producto ${producto.nombre || indice + 1}.`);
+            }
+            for (const p of pedimentosAValidar) {
+                if (!/^\d{15}$/.test(String(p.numero_pedimento || "").replace(/\D/g, ""))) {
+                    throw new Error(`El pedimento del producto ${producto.nombre || indice + 1} no tiene los 15 dígitos requeridos.`);
+                }
+            }
         }
 
         conceptosPreparados.push({
@@ -217,9 +227,16 @@ export function construirCFDI40({ pedido, preparacion, emisor, serie, folio, fec
             traslados.push(`<cfdi:Traslado Base="${formatoImporte(base + importeIeps)}" Impuesto="002" TipoFactor="Tasa" TasaOCuota="${formatoTasa(tasaIva)}" Importe="${formatoImporte(importeIva)}"/>`);
         }
 
-        const infoAduanera = clasificacion.origen === "importado"
-            ? `<cfdi:InformacionAduanera NumeroPedimento="${escaparXml(String(clasificacion.numero_pedimento).replace(/\D/g, "").replace(/(\d{2})(\d{2})(\d{4})(\d{7})/, "$1  $2  $3  $4"))}"/>`
-            : "";
+        let infoAduanera = "";
+        if (clasificacion.origen === "importado") {
+            const listaPeds = Array.isArray(clasificacion.pedimentos) && clasificacion.pedimentos.length > 0
+                ? clasificacion.pedimentos
+                : (clasificacion.numero_pedimento ? [{ numero_pedimento: clasificacion.numero_pedimento }] : []);
+            infoAduanera = listaPeds.map(p => {
+                const formateado = String(p.numero_pedimento || "").replace(/\D/g, "").replace(/(\d{2})(\d{2})(\d{4})(\d{7})/, "$1  $2  $3  $4");
+                return `<cfdi:InformacionAduanera NumeroPedimento="${escaparXml(formateado)}"/>`;
+            }).join("");
+        }
         const impuestos = traslados.length > 0
             ? `<cfdi:Impuestos><cfdi:Traslados>${traslados.join("")}</cfdi:Traslados></cfdi:Impuestos>`
             : "";

@@ -67,8 +67,8 @@ export async function logActividad(ruta, usuario, body, req, previousValue = 'ni
                 accion: ruta,
                 body: body_stringyfied,
                 client: {
-                    ip: req.headers['x-forwarded-for'] || req.connection.remoteAddress,
-                    browser: req.header('user-agent')
+                    ip: (req && req.headers && req.headers['x-forwarded-for']) || (req && req.connection && req.connection.remoteAddress) || '',
+                    browser: (req && req.headers && req.headers['user-agent']) || (req && typeof req.header === 'function' ? req.header('user-agent') : '') || ''
                 },
                 previousValue: previousValue,
                 error
@@ -90,11 +90,10 @@ export async function logActividad(ruta, usuario, body, req, previousValue = 'ni
             // a program runs, then file handle will be closed
             log.end();  */
             lognuevo.save().then((resultadoSave) => {
-                //console.log('Registro en DB de accion')
-                //console.log(resultadoSave);
-                //console.log(resultadoSave._id);
                 return resolve(resultadoSave._id);
-            })
+            }).catch((errSave) => {
+                reject(errSave);
+            });
 
         } catch (error) {
             console.log('*****ERROR A1')

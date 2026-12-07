@@ -49,6 +49,7 @@ const CAMPOS_EDITABLES_CLIENTE = [
     "perfil",
     "region",
     "observaciones",
+    "dias_credito",
     "datos_fiscales",
     "direcciones_asociadas",
     "localidad",

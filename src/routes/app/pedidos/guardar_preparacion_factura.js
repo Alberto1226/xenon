@@ -106,21 +106,58 @@ export async function post(req, res, next) {
                     ...datosFiscalesProducto
                 });
             } else if (concepto.origen === "importado") {
-                if (!concepto.pedimento_id) {
-                    return res.send({ ok: false, mensaje: `Selecciona el pedimento del producto ${producto.nombre || indice + 1}` });
+                const cantidadTotalPartida = Number(pedido.lista[indice].cantidad || 0);
+                let listaPedimentosRaw = Array.isArray(concepto.pedimentos) && concepto.pedimentos.length > 0
+                    ? concepto.pedimentos
+                    : (concepto.pedimento_id ? [{ pedimento_id: concepto.pedimento_id, cantidad: cantidadTotalPartida }] : []);
+
+                if (listaPedimentosRaw.length === 0) {
+                    return res.send({ ok: false, mensaje: `Selecciona al menos un pedimento para el producto ${producto.nombre || indice + 1}` });
                 }
-                const pedimento = await Pedimento.findOne({
-                    _id: concepto.pedimento_id,
-                    "productos.producto": producto._id
-                }).select("_id").lean().exec();
-                if (!pedimento) {
-                    return res.send({ ok: false, mensaje: `El pedimento no corresponde al producto ${producto.nombre || indice + 1}` });
+
+                let sumaCantidadPedimentos = 0;
+                const pedimentosValidados = [];
+
+                for (let pIdx = 0; pIdx < listaPedimentosRaw.length; pIdx++) {
+                    const pItem = listaPedimentosRaw[pIdx];
+                    const cantPed = Number(pItem.cantidad);
+                    if (!pItem.pedimento_id) {
+                        return res.send({ ok: false, mensaje: `Falta seleccionar el pedimento en la fila ${pIdx + 1} del producto ${producto.nombre || indice + 1}` });
+                    }
+                    if (!Number.isFinite(cantPed) || cantPed <= 0) {
+                        return res.send({ ok: false, mensaje: `La cantidad asignada en el pedimento #${pIdx + 1} del producto ${producto.nombre || indice + 1} debe ser mayor a 0` });
+                    }
+
+                    const pedimento = await Pedimento.findOne({
+                        _id: pItem.pedimento_id,
+                        "productos.producto": producto._id
+                    }).select("_id numero_pedimento").lean().exec();
+
+                    if (!pedimento) {
+                        return res.send({ ok: false, mensaje: `El pedimento no corresponde al producto ${producto.nombre || indice + 1}` });
+                    }
+
+                    sumaCantidadPedimentos += cantPed;
+                    pedimentosValidados.push({
+                        pedimento_id: pedimento._id,
+                        numero_pedimento: pedimento.numero_pedimento,
+                        cantidad: cantPed
+                    });
                 }
+
+                if (Math.abs(sumaCantidadPedimentos - cantidadTotalPartida) > 0.0001) {
+                    return res.send({
+                        ok: false,
+                        mensaje: `La suma de piezas en los pedimentos (${sumaCantidadPedimentos}) no coincide con la cantidad del producto (${cantidadTotalPartida}) en ${producto.nombre || indice + 1}`
+                    });
+                }
+
                 conceptosGuardados.push({
                     indice,
                     producto_id: producto._id,
                     origen: "importado",
-                    pedimento_id: pedimento._id,
+                    pedimento_id: pedimentosValidados[0].pedimento_id,
+                    pedimentos: pedimentosValidados,
                     ...datosFiscalesProducto
                 });
             } else if (concepto.origen === "nacional") {

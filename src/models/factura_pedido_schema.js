@@ -26,6 +26,11 @@ export const preparacionFacturaDef = {
         producto_id: { type: Schema.Types.ObjectId, default: null },
         origen: { type: String, enum: ["importado", "nacional"], required: true },
         pedimento_id: { type: Schema.Types.ObjectId, ref: "Pedimento", default: null },
+        pedimentos: [{
+            pedimento_id: { type: Schema.Types.ObjectId, ref: "Pedimento", required: true },
+            numero_pedimento: { type: String, default: "" },
+            cantidad: { type: Number, required: true, default: 0 }
+        }],
         sat_clave_prod_serv: { type: String, default: "" },
         sat_clave_unidad: { type: String, default: "" },
         sat_objeto_impuesto: { type: String, default: "" },

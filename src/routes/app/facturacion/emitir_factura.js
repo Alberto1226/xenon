@@ -32,17 +32,37 @@ async function agregarNumerosPedimento(pedido, preparacion, requerirPedimentos) 
         }
 
         let numeroPedimento = "";
+        let pedimentosDetalle = [];
         if (!requerirPedimentos) {
             // Pedimentos desactivados en la configuración de facturación.
         } else if (conceptoGuardado.origen === "importado") {
-            const pedimento = await Pedimento.findOne({
-                _id: conceptoGuardado.pedimento_id,
-                "productos.producto": producto._id
-            }).select("numero_pedimento").lean().exec();
-            if (!pedimento) {
-                throw new Error(`No se encontró el pedimento del producto ${producto.nombre || indice + 1}.`);
+            const rawPeds = Array.isArray(conceptoGuardado.pedimentos) && conceptoGuardado.pedimentos.length > 0
+                ? conceptoGuardado.pedimentos
+                : (conceptoGuardado.pedimento_id ? [{ pedimento_id: conceptoGuardado.pedimento_id, cantidad: Number(item.cantidad || 0) }] : []);
+
+            if (rawPeds.length === 0) {
+                throw new Error(`Selecciona al menos un pedimento para el producto ${producto.nombre || indice + 1}.`);
             }
-            numeroPedimento = pedimento.numero_pedimento;
+
+            for (const p of rawPeds) {
+                let num = p.numero_pedimento;
+                if (!num) {
+                    const pedDb = await Pedimento.findOne({
+                        _id: p.pedimento_id,
+                        "productos.producto": producto._id
+                    }).select("numero_pedimento").lean().exec();
+                    if (!pedDb) {
+                        throw new Error(`No se encontró el pedimento del producto ${producto.nombre || indice + 1}.`);
+                    }
+                    num = pedDb.numero_pedimento;
+                }
+                pedimentosDetalle.push({
+                    pedimento_id: p.pedimento_id,
+                    numero_pedimento: num,
+                    cantidad: Number(p.cantidad || 0)
+                });
+            }
+            numeroPedimento = pedimentosDetalle[0] ? pedimentosDetalle[0].numero_pedimento : "";
         } else if (conceptoGuardado.origen !== "nacional") {
             throw new Error(`Indica el origen del producto ${producto.nombre || indice + 1}.`);
         }
@@ -50,7 +70,11 @@ async function agregarNumerosPedimento(pedido, preparacion, requerirPedimentos) 
         const datosGuardados = typeof conceptoGuardado.toObject === "function"
             ? conceptoGuardado.toObject()
             : conceptoGuardado;
-        conceptos.push({ ...datosGuardados, numero_pedimento: numeroPedimento });
+        conceptos.push({
+            ...datosGuardados,
+            numero_pedimento: numeroPedimento,
+            pedimentos: pedimentosDetalle
+        });
     }
     const datosPreparacion = typeof preparacion.toObject === "function"
         ? preparacion.toObject()
@@ -220,6 +244,36 @@ export async function post(req, res, next) {
 
         const factura = new Factura(facturaDatos);
         await factura.save();
+
+        // Registrar descargos de pedimentos para control de inventario y saldos
+        try {
+            for (const concepto of preparacion.conceptos) {
+                if (concepto.origen === "importado" && Array.isArray(concepto.pedimentos)) {
+                    for (const p of concepto.pedimentos) {
+                        if (p.pedimento_id && Number(p.cantidad) > 0) {
+                            await Pedimento.updateOne(
+                                { _id: p.pedimento_id, "productos.producto": concepto.producto_id },
+                                {
+                                    $inc: { "productos.$.cantidad_facturada": Number(p.cantidad) },
+                                    $push: {
+                                        "productos.$.descargos": {
+                                            factura_id: factura._id,
+                                            pedido_id: pedido._id,
+                                            cantidad: Number(p.cantidad),
+                                            fecha: new Date(),
+                                            tipo: "facturacion"
+                                        }
+                                    }
+                                }
+                            ).exec();
+                        }
+                    }
+                }
+            }
+        } catch (errDescargo) {
+            console.error("Error al registrar descargo en pedimentos:", errDescargo);
+        }
+
         pedidoBloqueado.facturacion.push({
             uuid: resultadoPAC.uuid,
             serie,

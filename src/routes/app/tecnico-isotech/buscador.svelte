@@ -210,6 +210,10 @@
     <option value="productos/editar/modificar_existencias_desde_listas">
       Modificar Existencias en inventario (admin)
     </option>
+
+    <option value="facturacion/saldos/ajuste_capital">
+      Ajuste / Devolución de capital (saldos)
+    </option>
   </select>
 
   <button on:click={al_cambiar_filtro}>

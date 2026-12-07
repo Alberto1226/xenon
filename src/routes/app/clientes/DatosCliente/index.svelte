@@ -117,7 +117,13 @@
         uid: "",
         password: "",
         observaciones: "",
+        dias_credito: 0,
     };
+
+    function sanitizar_dias_credito(valor) {
+        const num = Math.floor(Number(valor) || 0);
+        return Math.max(0, Math.min(365, num));
+    }
 
     // Detecta campos obligatorios sin llenar para resaltarlos en rojo
     function vacio_campo(valor) {
@@ -862,6 +868,10 @@
         // console.log(cliente);
         // console.log(direccion);
         if (event.target.checkValidity()) {
+            cliente.dias_credito = sanitizar_dias_credito(cliente.dias_credito);
+            if ($editar_store && $editar_store.cliente) {
+                $editar_store.cliente.dias_credito = cliente.dias_credito;
+            }
             // console.log("envio");
             return new Promise((resolve, reject) => {
                 // console.log("Enviar data");
@@ -992,6 +1002,7 @@
         cliente.uid = clientSelect.uid || "";
         cliente.password = clientSelect.password || "";
         cliente.observaciones = clientSelect.observaciones || "";
+        cliente.dias_credito = sanitizar_dias_credito(clientSelect.dias_credito);
 
         let ag = clientSelect.agente || {};
         cliente.agente.id = ag.id || null;
@@ -1011,6 +1022,7 @@
         $editar_store.cliente.perfil.porcentaje = cliente.perfil.porcentaje !== undefined ? cliente.perfil.porcentaje : 0;
         $editar_store.cliente.perfil.mostrar = cliente.perfil.mostrar || `${cliente.perfil.porcentaje}%`;
         $editar_store.cliente.observaciones = cliente.observaciones;
+        $editar_store.cliente.dias_credito = sanitizar_dias_credito(cliente.dias_credito);
         $editar_store.cliente.datos_fiscales.rfc = cliente.datos_fiscales.rfc;
         $editar_store.cliente.datos_fiscales.tipo_persona =
             cliente.datos_fiscales.tipo_persona;
@@ -1249,7 +1261,7 @@
                 </div>
             </div>
         {/if}
-        <div class="col-md-12">
+        <div class="col-md-9">
             <div class="form-floating">
                 <input
                     type="text"
@@ -1258,6 +1270,20 @@
                     bind:value={cliente.observaciones}
                 />
                 <label for="floatingInputGrid">Observaciones</label>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="form-floating">
+                <input
+                    type="number"
+                    min="0"
+                    max="365"
+                    step="1"
+                    class="form-control"
+                    id="floatingInputDiasCredito"
+                    bind:value={cliente.dias_credito}
+                />
+                <label for="floatingInputDiasCredito">Días de crédito (PPD)</label>
             </div>
         </div>
         <hr />

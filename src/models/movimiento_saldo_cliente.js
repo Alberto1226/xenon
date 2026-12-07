@@ -4,7 +4,7 @@ var Schema = mongoose.Schema;
 // Libro de saldo a favor: depósitos anticipados y aplicaciones a facturas.
 var schema = new Schema({
     cliente_id: { type: Schema.Types.ObjectId, ref: 'Cliente', required: true, index: true },
-    tipo: { type: String, enum: ['deposito', 'abono_excedente', 'aplicacion', 'reversa'], required: true },
+    tipo: { type: String, enum: ['deposito', 'abono_excedente', 'aplicacion', 'reversa', 'devolucion', 'ajuste'], required: true },
     importe: { type: Number, required: true },
     pago_id: { type: Schema.Types.ObjectId, ref: 'Pago', default: null },
     forma_pago: { type: String, default: '03' },

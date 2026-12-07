@@ -33,6 +33,26 @@
   let historial_movimientos = [];
   let cargando_historial = false;
 
+  // Modal ajuste / devolución de capital
+  let modal_ajuste_visible = false;
+  let cliente_ajuste = null;
+  let ajuste_tipo = "devolucion";
+  let ajuste_monto = "";
+  let ajuste_fecha = formatearFechaInput(new Date());
+  let ajuste_fecha_max = formatearFechaInput(new Date());
+  let ajuste_forma_pago = "03";
+  let ajuste_cuenta_destino = "";
+  let ajuste_referencia = "";
+  let ajuste_nota = "";
+
+  $: ajuste_es_disminucion = ajuste_tipo === "devolucion" || ajuste_tipo === "ajuste_cargo";
+  $: ajuste_monto_num = Math.round(((Number(ajuste_monto) || 0) + Number.EPSILON) * 100) / 100;
+  $: ajuste_saldo_actual = cliente_ajuste ? Math.round(((Number(cliente_ajuste.saldo_a_favor) || 0) + Number.EPSILON) * 100) / 100 : 0;
+  $: ajuste_saldo_resultante = ajuste_es_disminucion
+    ? Math.round(((ajuste_saldo_actual - ajuste_monto_num) + Number.EPSILON) * 100) / 100
+    : Math.round(((ajuste_saldo_actual + ajuste_monto_num) + Number.EPSILON) * 100) / 100;
+  $: ajuste_excede_saldo = ajuste_es_disminucion && ajuste_monto_num > ajuste_saldo_actual + 0.001;
+
   const FORMAS_PAGO_COMUNES = [
     { clave: "03", texto: "03 - Transferencia electrónica de fondos" },
     { clave: "01", texto: "01 - Efectivo" },
@@ -224,6 +244,76 @@
     dispatch("usar_saldo_para_cobro", { cliente: c });
   }
 
+  function abrir_modal_ajuste(c) {
+    cliente_ajuste = c;
+    ajuste_tipo = (c && c.saldo_a_favor > 0) ? "devolucion" : "ajuste_abono";
+    ajuste_monto = "";
+    ajuste_fecha_max = formatearFechaInput(new Date());
+    ajuste_fecha = ajuste_fecha_max;
+    ajuste_forma_pago = "03";
+    ajuste_cuenta_destino = (cuentas_empresa && cuentas_empresa.length > 0) ? cuentas_empresa[0]._id : "";
+    ajuste_referencia = "";
+    ajuste_nota = "";
+    modal_ajuste_visible = true;
+  }
+
+  function cerrar_modal_ajuste() {
+    modal_ajuste_visible = false;
+    cliente_ajuste = null;
+  }
+
+  async function guardar_ajuste() {
+    if (!cliente_ajuste || !cliente_ajuste._id) {
+      return avisar("error", "Selecciona un cliente válido.");
+    }
+    if (!(ajuste_monto_num > 0)) {
+      return avisar("error", "El monto del ajuste debe ser mayor a cero.");
+    }
+    if (ajuste_excede_saldo) {
+      return avisar("error", "El monto a devolver/disminuir no puede ser mayor al saldo a favor disponible.");
+    }
+    if (String(ajuste_nota || "").trim().length < 5) {
+      return avisar("error", "Ingresa el motivo del ajuste o devolución (mínimo 5 caracteres).");
+    }
+    if (!ajuste_fecha) {
+      return avisar("error", "Ingresa la fecha y hora del movimiento.");
+    }
+    const fechaAj = new Date(ajuste_fecha);
+    if (isNaN(fechaAj.getTime())) {
+      return avisar("error", "La fecha del movimiento no es válida.");
+    }
+    if (fechaAj.getTime() > Date.now() + (2 * 60 * 1000)) {
+      return avisar("error", "No se permiten fechas posteriores al día en curso.");
+    }
+
+    guardando = true;
+    try {
+      const res = await postData("/app/facturacion/saldos/registrar_ajuste", {
+        cliente_id: cliente_ajuste._id,
+        tipo_ajuste: ajuste_tipo,
+        monto: ajuste_monto_num,
+        fecha: ajuste_fecha,
+        forma_pago: ajuste_forma_pago,
+        cuenta_destino_id: ajuste_cuenta_destino,
+        referencia: ajuste_referencia,
+        nota: String(ajuste_nota).trim()
+      });
+
+      if (res && res.ok) {
+        avisar("exito", res.mensaje || "Ajuste registrado correctamente.");
+        cerrar_modal_ajuste();
+        await cargar_clientes();
+      } else {
+        avisar("error", (res && res.mensaje) || "No se pudo registrar el ajuste.");
+      }
+    } catch (e) {
+      console.error(e);
+      avisar("error", "Error al procesar el ajuste de capital.");
+    } finally {
+      guardando = false;
+    }
+  }
+
   onMount(() => {
     cargar_clientes();
   });
@@ -366,6 +456,15 @@
                   >
                     <i class="material-icons">add</i>
                     <span>Abonar</span>
+                  </button>
+
+                  <button
+                    class="btn-accion btn-ajustar-capital"
+                    title="Devolver saldo excedente o ajustar capital del cliente"
+                    on:click={() => abrir_modal_ajuste(c)}
+                  >
+                    <i class="material-icons">tune</i>
+                    <span>Ajustar</span>
                   </button>
 
                   {#if c.saldo_a_favor > 0}
@@ -601,6 +700,16 @@
                         <i class="material-icons">arrow_upward</i>
                         <span>Aplicación REP</span>
                       </span>
+                    {:else if m.tipo === 'devolucion'}
+                      <span class="badge-mov badge-devolucion">
+                        <i class="material-icons">keyboard_return</i>
+                        <span>Devolución</span>
+                      </span>
+                    {:else if m.tipo === 'ajuste'}
+                      <span class="badge-mov badge-ajuste">
+                        <i class="material-icons">tune</i>
+                        <span>{m.importe >= 0 ? "Ajuste (+)" : "Ajuste (-)"}</span>
+                      </span>
                     {:else}
                       <span class="badge-mov badge-reversa">
                         <i class="material-icons">undo</i>
@@ -650,6 +759,140 @@
       <div class="modal-pie">
         <button class="btn btn-secundario" on:click={cerrar_historial}>
           Cerrar
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<!-- Modal: Ajustar / Devolver Capital -->
+{#if modal_ajuste_visible && cliente_ajuste}
+  <div class="modal-backdrop" on:click|self={cerrar_modal_ajuste}>
+    <div class="modal-caja">
+      <div class="modal-cabecera">
+        <h3>
+          <i class="material-icons">tune</i>
+          <span>Ajustar Capital / Devolución al Cliente</span>
+        </h3>
+        <button class="btn-cerrar" on:click={cerrar_modal_ajuste}>
+          <i class="material-icons">close</i>
+        </button>
+      </div>
+
+      <div class="modal-cuerpo">
+        <div class="cliente-fijado">
+          <div class="cliente-fijado-info">
+            <i class="material-icons icono-ok">account_balance_wallet</i>
+            <div>
+              <strong>{cliente_ajuste.nombre}</strong>
+              <span>RFC: {cliente_ajuste.rfc || "SIN RFC"} | Saldo disponible actual: <strong>{dinero(ajuste_saldo_actual)}</strong></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="campo">
+          <label>Tipo de Movimiento *</label>
+          <select bind:value={ajuste_tipo} class="input-form">
+            <option value="devolucion">Devolución / Retorno de capital al cliente (-)</option>
+            <option value="ajuste_cargo">Ajuste por corrección - Disminuir saldo (-)</option>
+            <option value="ajuste_abono">Ajuste por corrección - Aumentar saldo (+)</option>
+          </select>
+        </div>
+
+        <div class="grid-doble">
+          <div class="campo">
+            <label>Monto del Ajuste (MXN) *</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0.01"
+              max={ajuste_es_disminucion ? ajuste_saldo_actual : undefined}
+              placeholder="0.00"
+              bind:value={ajuste_monto}
+              class="input-form input-monto"
+            />
+          </div>
+
+          <div class="campo">
+            <label>Fecha y Hora del Movimiento *</label>
+            <input
+              type="datetime-local"
+              max={ajuste_fecha_max}
+              bind:value={ajuste_fecha}
+              class="input-form"
+            />
+          </div>
+        </div>
+
+        {#if ajuste_monto_num > 0}
+          <div class="resumen-ajuste" class:resumen-error={ajuste_excede_saldo}>
+            {#if ajuste_excede_saldo}
+              <i class="material-icons">error</i>
+              <span>El monto ({dinero(ajuste_monto_num)}) excede el saldo disponible ({dinero(ajuste_saldo_actual)}).</span>
+            {:else}
+              <i class="material-icons">info</i>
+              <span>
+                Saldo actual: <strong>{dinero(ajuste_saldo_actual)}</strong>
+                {ajuste_es_disminucion ? "−" : "+"} {dinero(ajuste_monto_num)} =
+                Saldo resultante: <strong>{dinero(ajuste_saldo_resultante)}</strong>
+              </span>
+            {/if}
+          </div>
+        {/if}
+
+        <div class="grid-doble">
+          <div class="campo">
+            <label>Forma de Pago / Retorno</label>
+            <select bind:value={ajuste_forma_pago} class="input-form">
+              {#each FORMAS_PAGO_COMUNES as fp}
+                <option value={fp.clave}>{fp.texto}</option>
+              {/each}
+            </select>
+          </div>
+
+          <div class="campo">
+            <label>Cuenta Bancaria (Opcional)</label>
+            <select bind:value={ajuste_cuenta_destino} class="input-form">
+              <option value="">-- Sin especificar --</option>
+              {#each cuentas_empresa as cta}
+                <option value={cta._id}>{cta.banco} - {cta.numero_cuenta} ({cta.alias || 'Principal'})</option>
+              {/each}
+            </select>
+          </div>
+        </div>
+
+        <div class="campo">
+          <label>Referencia Bancaria / Folio de Transferencia</label>
+          <input
+            type="text"
+            placeholder="Ej. SPEI devolución #12345..."
+            bind:value={ajuste_referencia}
+            class="input-form"
+          />
+        </div>
+
+        <div class="campo">
+          <label>Motivo del Ajuste / Devolución *</label>
+          <textarea
+            rows="2"
+            placeholder="Ej. Cliente depositó cantidad de más por error y se realizó retorno vía SPEI..."
+            bind:value={ajuste_nota}
+            class="input-form"
+          ></textarea>
+        </div>
+      </div>
+
+      <div class="modal-pie">
+        <button class="btn btn-secundario" on:click={cerrar_modal_ajuste} disabled={guardando}>
+          Cancelar
+        </button>
+        <button
+          class="btn btn-ajustar-guardar"
+          on:click={guardar_ajuste}
+          disabled={guardando || !(ajuste_monto_num > 0) || ajuste_excede_saldo || String(ajuste_nota || "").trim().length < 5}
+        >
+          <i class="material-icons">save</i>
+          <span>{guardando ? "Registrando..." : "Registrar Ajuste"}</span>
         </button>
       </div>
     </div>
@@ -972,6 +1215,49 @@
     background: #047857;
   }
 
+  .btn-ajustar-capital {
+    background: #fff7ed;
+    color: #c2410c;
+  }
+
+  .btn-ajustar-capital:hover {
+    background: #ffedd5;
+  }
+
+  .btn-ajustar-guardar {
+    background: #d97706;
+    color: #ffffff;
+  }
+
+  .btn-ajustar-guardar:hover:not(:disabled) {
+    background: #b45309;
+  }
+
+  .btn-ajustar-guardar:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .resumen-ajuste {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #eff6ff;
+    color: #1e40af;
+    font-size: 0.85rem;
+  }
+
+  .resumen-ajuste.resumen-error {
+    background: #fef2f2;
+    color: #b91c1c;
+  }
+
+  .resumen-ajuste i {
+    font-size: 18px;
+  }
+
   /* Modales */
   .modal-backdrop {
     position: fixed;
@@ -1239,6 +1525,16 @@
   .badge-reversa {
     background: #fef3c7;
     color: #b45309;
+  }
+
+  .badge-devolucion {
+    background: #ffedd5;
+    color: #c2410c;
+  }
+
+  .badge-ajuste {
+    background: #e0e7ff;
+    color: #3730a3;
   }
 
   .texto-verde {

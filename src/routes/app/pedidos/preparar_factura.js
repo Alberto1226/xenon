@@ -41,7 +41,7 @@ export async function post(req, res, next) {
         const productosPorId = new Map(productosActuales.map(producto => [String(producto._id), producto]));
         const pedimentos = requerirPedimentos && productoIds.length > 0
             ? await Pedimento.find({ "productos.producto": { $in: productoIds } })
-            .select("numero_pedimento productos.producto status")
+            .select("numero_pedimento productos.producto productos.cantidad productos.cantidad_facturada status fecha_pedimento")
             .sort({ fecha_pedimento: -1 })
             .lean()
             .exec()
@@ -84,7 +84,8 @@ export async function post(req, res, next) {
                 correo: cliente.correo,
                 datos_fiscales: cliente.datos_fiscales || {},
                 direccion_fiscal: direccionFiscal,
-                tipo_persona: direccionFiscal.tipo_persona || (cliente.datos_fiscales && cliente.datos_fiscales.tipo_persona) || ""
+                tipo_persona: direccionFiscal.tipo_persona || (cliente.datos_fiscales && cliente.datos_fiscales.tipo_persona) || "",
+                dias_credito: Number(cliente.dias_credito || 0)
             } : null,
             preparacion_factura: pedido.preparacion_factura || null,
             series_disponibles: folios.map(f => ({
@@ -97,7 +98,13 @@ export async function post(req, res, next) {
                 _id: pedimento._id,
                 numero_pedimento: pedimento.numero_pedimento,
                 status: pedimento.status,
-                productos: (pedimento.productos || []).map(item => String(item.producto))
+                fecha_pedimento: pedimento.fecha_pedimento,
+                productos: (pedimento.productos || []).map(item => ({
+                    producto_id: String(item.producto),
+                    cantidad: Number(item.cantidad || 0),
+                    cantidad_facturada: Number(item.cantidad_facturada || 0),
+                    disponible: Math.max(0, Number(item.cantidad || 0) - Number(item.cantidad_facturada || 0))
+                }))
             }))
         });
     } catch (err) {

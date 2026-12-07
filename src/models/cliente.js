@@ -54,6 +54,7 @@ var schema = new Schema({
     uid: { type: String, default: "" },
     password: { type: String, default: "" },
     observaciones: { type: String, default: "" },
+    dias_credito: { type: Number, default: 0 },
 }, { timestamps: true });
 
 schema.methods.encryptPassword = function (password) {

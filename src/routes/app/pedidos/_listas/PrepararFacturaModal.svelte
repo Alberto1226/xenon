@@ -316,6 +316,18 @@
         if (respuesta.estado) estado_preparacion = respuesta.estado;
         throw new Error(respuesta.mensaje || "CUCC no pudo timbrar la factura.");
       }
+      
+      // 🔍 DEBUG: Registrar respuesta recibida
+      console.log("🔍 [DEBUG PrepararFacturaModal] Respuesta de emitir_factura:");
+      console.log("   UUID:", respuesta.uuid);
+      console.log("   Conceptos:", respuesta.conceptos);
+      if (respuesta.conceptos && respuesta.conceptos.length > 0) {
+        console.log("   Concepto 0:", respuesta.conceptos[0]);
+        if (respuesta.conceptos[0].pedimentos) {
+          console.log("   Pedimentos del concepto 0:", respuesta.conceptos[0].pedimentos);
+        }
+      }
+      
       estado_preparacion = "emitida";
       factura_uuid = respuesta.uuid;
       factura_folio = `${respuesta.serie}-${respuesta.folio}`;

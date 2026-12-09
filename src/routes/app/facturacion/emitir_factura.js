@@ -143,6 +143,25 @@ export async function post(req, res, next) {
         }
 
         const preparacion = await agregarNumerosPedimento(pedido, pedido.preparacion_factura, requerirPedimentos);
+        
+        // 🔍 DEBUG: Registrar estructura COMPLETA de preparacion.conceptos para auditoria
+        console.log("🔍 [DEBUG emitir_factura.js] ============ ESTRUCTURA DE PREPARACION ============");
+        console.log(`Total de conceptos: ${(preparacion.conceptos || []).length}`);
+        (preparacion.conceptos || []).forEach((concepto, idx) => {
+            console.log(`\n   📦 CONCEPTO ${idx}:`);
+            console.log(`      - producto_id: ${concepto.producto_id}`);
+            console.log(`      - origen: ${concepto.origen}`);
+            console.log(`      - numero_pedimento (simplificado): "${concepto.numero_pedimento || ""}"`);
+            console.log(`      - Array.isArray(pedimentos): ${Array.isArray(concepto.pedimentos)}`);
+            console.log(`      - Longitud de pedimentos: ${(concepto.pedimentos || []).length}`);
+            if (concepto.pedimentos && concepto.pedimentos.length > 0) {
+                concepto.pedimentos.forEach((p, pIdx) => {
+                    console.log(`         Pedimento ${pIdx}: numero="${p.numero_pedimento}" cantidad=${p.cantidad} id=${p.pedimento_id}`);
+                });
+            }
+        });
+        console.log("\n🔍 ================================================\n");
+        
         const serieSolicitada = String(req.body.serie || (pedido.preparacion_factura && pedido.preparacion_factura.serie) || "").trim().toUpperCase();
         const serie = serieSolicitada || "F";
         const folio = await reservarFolioFiscal(serie);
@@ -159,6 +178,14 @@ export async function post(req, res, next) {
             folio,
             fecha: new Date()
         });
+
+        // 🔍 DEBUG: Verificar que el XML contiene los pedimentos
+        const coincidenciasAduanera = comprobante.xml.match(/<cfdi:InformacionAduanera[^>]*NumeroPedimento="[^"]*"/g) || [];
+        console.log(`\n🔍 [DEBUG] XML CONSTRUIDO - Encontradas ${coincidenciasAduanera.length} etiquetas <InformacionAduanera>:`);
+        coincidenciasAduanera.forEach((tag, idx) => {
+            console.log(`   ${idx + 1}. ${tag}`);
+        });
+        console.log();
 
         const estadoActual = pedido.preparacion_factura.estado;
         const pedidoBloqueado = await Pedido.findOneAndUpdate(
@@ -188,6 +215,14 @@ export async function post(req, res, next) {
                 config,
                 soapPassword
             });
+            
+            // 🔍 DEBUG: Verificar que el XML timbrado contiene los pedimentos
+            const pedimentosEnTimbrado = resultadoPAC.xmlTimbrado.match(/<cfdi:InformacionAduanera[^>]*NumeroPedimento="[^"]*"/g) || [];
+            console.log(`\n🔍 [DEBUG] XML TIMBRADO DEL PAC - Encontradas ${pedimentosEnTimbrado.length} etiquetas <InformacionAduanera>:`);
+            pedimentosEnTimbrado.forEach((tag, idx) => {
+                console.log(`   ${idx + 1}. ${tag}`);
+            });
+            console.log();
         } catch (err) {
             const estadoError = err.definitivo ? "fallida" : "requiere_revision";
             await actualizarEstadoPedido(pedido._id, estadoError, err.message);
@@ -294,15 +329,59 @@ export async function post(req, res, next) {
         await pedidoBloqueado.save();
         bloqueado = false;
 
-        return responder(res, {
+        // Construir respuesta con pedimentos
+        const respuestaFinal = {
             ok: true,
             mensaje: `Factura timbrada correctamente (${config.ambiente}).`,
             uuid: resultadoPAC.uuid,
             serie,
             folio,
             total: comprobante.total,
-            moneda: comprobante.moneda
+            moneda: comprobante.moneda,
+            // Retornar información de conceptos y pedimentos para auditoria
+            conceptos: (preparacion.conceptos || []).map(concepto => {
+                // Garantizar POJO (Mongoose puede serializar mal)
+                const conceptoPojo = typeof concepto.toObject === "function" ? concepto.toObject() : concepto;
+                
+                return {
+                    producto_id: String(conceptoPojo.producto_id || ""),
+                    descripcion: String(conceptoPojo.descripcion || ""),
+                    cantidad: Number(conceptoPojo.cantidad || 0),
+                    origen: String(conceptoPojo.origen || "nacional"),
+                    numero_pedimento: String(conceptoPojo.numero_pedimento || ""),
+                    pedimentos: conceptoPojo.origen === "importado" && Array.isArray(conceptoPojo.pedimentos) 
+                        ? conceptoPojo.pedimentos
+                            .map(p => {
+                                // Garantizar POJO para cada pedimento
+                                const pPojo = typeof p.toObject === "function" ? p.toObject() : p;
+                                return {
+                                    numero_pedimento: String(pPojo.numero_pedimento || ""),
+                                    cantidad: Number(pPojo.cantidad || 0),
+                                    pedimento_id: String(pPojo.pedimento_id || "")
+                                };
+                            })
+                            .filter(p => p.numero_pedimento)  // Solo incluir si tienen numero_pedimento válido
+                        : []
+                };
+            })
+        };
+        
+        // 🔍 DEBUG: Registrar respuesta final COMPLETA
+        console.log("🔍 [DEBUG emitir_factura.js] ============ RESPUESTA FINAL AL CLIENTE ============");
+        console.log(`UUID: ${respuestaFinal.uuid}, Serie: ${respuestaFinal.serie}, Folio: ${respuestaFinal.folio}`);
+        console.log(`Total conceptos: ${(respuestaFinal.conceptos || []).length}`);
+        (respuestaFinal.conceptos || []).forEach((c, idx) => {
+            console.log(`\n   Concepto ${idx}:`);
+            console.log(`      - origen: ${c.origen}`);
+            console.log(`      - numero_pedimento: "${c.numero_pedimento || "(vacío)"}"`);
+            console.log(`      - Num. pedimentos: ${c.pedimentos.length}`);
+            if (c.pedimentos.length > 0) {
+                console.log(`      - Pedimentos: ${c.pedimentos.map(p => `"${p.numero_pedimento}" (${p.cantidad}pz)`).join(", ")}`);
+            }
         });
+        console.log("\n🔍 ================================================\n");
+
+        return responder(res, respuestaFinal);
     } catch (err) {
         console.error("Error al emitir CFDI:", err);
         if (bloqueado) {

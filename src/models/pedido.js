@@ -57,7 +57,49 @@ var schema = new Schema({
         notas: { type: String, default: '' },
     },
     preparacion_factura: preparacionFacturaDef,
-    facturacion: facturacionDef
+    facturacion: facturacionDef,
+    factura_publica_general: {
+        estado: { type: String, default: "" },
+        serie: { type: String, default: "" },
+        receptor: {
+            rfc: { type: String, default: "" },
+            nombre: { type: String, default: "" },
+            codigo_postal: { type: String, default: "" },
+            tipo_persona: { type: String, enum: ["FISICA", "MORAL", ""], default: "" },
+            regimen_fiscal: { type: String, default: "" },
+            uso_cfdi: { type: String, default: "" }
+        },
+        tipo: { type: String, enum: ["PUE", "PPD", ""], default: "" },
+        metodo_pago: { type: String, default: "" },
+        forma_pago: { type: String, default: "" },
+        dias_credito: { type: Number, default: 0 },
+        condiciones_pago: { type: String, default: "" },
+        conceptos_consolidados: [{
+            indice: { type: Number, default: 0 },
+            producto_id: { type: Schema.Types.ObjectId, default: null },
+            nombre: { type: String, default: "" },
+            codigo: { type: String, default: "" },
+            cantidad: { type: Number, default: 0 },
+            precio: { type: Number, default: 0 },
+            sat_clave_prod_serv: { type: String, default: "" },
+            sat_clave_unidad: { type: String, default: "" },
+            sat_objeto_impuesto: { type: String, default: "" },
+            impuestos_venta: {
+                iva: { type: String, default: "" },
+                ieps_tasa_porcentaje: { type: Number, default: 0 }
+            },
+            origen: { type: String, enum: ["importado", "nacional", ""], default: "" },
+            pedimentos: [{
+                pedimento_id: { type: Schema.Types.ObjectId, ref: "Pedimento", default: null },
+                numero_pedimento: { type: String, default: "" },
+                cantidad: { type: Number, default: 0 }
+            }]
+        }],
+        factura_uuid: { type: String, default: "" },
+        error_emision: { type: String, default: "" },
+        fecha_actualizacion: { type: Date, default: null },
+        usuario_actualizacion: { type: Schema.Types.ObjectId, ref: "Usuario", default: null }
+    }
 });
 
 

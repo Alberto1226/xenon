@@ -123,7 +123,7 @@ export async function post(req, res, next) {
         const [total, facturas, totalesAgregados] = await Promise.all([
             Factura.countDocuments(filtro).exec(),
             Factura.find(filtro)
-                .select("uuid serie folio folio_pedido pedido_id cliente_id receptor subtotal impuestos total moneda metodo_pago forma_pago status fecha_emision fecha_cancelacion motivo_cancelacion uuid_sustitucion saldo_pendiente total_pagado parcialidades")
+                .select("uuid serie folio folio_pedido pedido_id cliente_id receptor subtotal impuestos total moneda metodo_pago forma_pago status fecha_emision fecha_cancelacion motivo_cancelacion uuid_sustitucion saldo_pendiente total_pagado parcialidades es_publico_general")
                 .sort({ fecha_emision: -1 })
                 .skip((pagina - 1) * por_pagina)
                 .limit(por_pagina)
@@ -157,7 +157,7 @@ export async function post(req, res, next) {
             }
         });
     } catch (err) {
-        console.error("Error al consultar facturas emitidas:", err);
-        return res.send({ ok: false, mensaje: "No se pudieron consultar las facturas emitidas." });
+        console.error("Error al consultar facturas emitidas:", err.message || err);
+        return res.send({ ok: false, mensaje: "No se pudieron consultar las facturas emitidas: " + (err.message || err) });
     }
 }

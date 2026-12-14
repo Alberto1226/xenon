@@ -63,6 +63,13 @@
   let motivo_cancelacion = "02";
   let uuid_sustitucion = "";
 
+  // Modal Detalles Factura Público en General
+  let modal_detalles_abierto = false;
+  let factura_detalles = null;
+  let detalles_cargando = false;
+  let pedidos_relacionados = [];
+  let conceptos_guardados = [];
+
   $: if (ha_cambiado_pagina_actual) {
     ha_cambiado_pagina_actual = false;
     cargar_facturas();
@@ -207,7 +214,42 @@
       cancelando = false;
     }
   }
-</script>
+
+  // ✨ NUEVO: Modal Detalles de Factura Público en General
+  async function abrir_modal_detalles(factura) {
+    factura_detalles = factura;
+    detalles_cargando = true;
+    pedidos_relacionados = [];
+    conceptos_guardados = [];
+
+    try {
+      const res = await postData("/app/facturacion/detalles-factura-publico-general", {
+        factura_id: factura._id,
+        uuid: factura.uuid
+      });
+      if (!res.ok) throw new Error(res.mensaje || "No se pudieron cargar los detalles.");
+      
+      pedidos_relacionados = res.pedidos_relacionados || [];
+      conceptos_guardados = res.conceptos_guardados || [];
+      
+      modal_detalles_abierto = true;
+    } catch (err) {
+      avisar("error", err.message || "Error al cargar detalles de la factura.");
+    } finally {
+      detalles_cargando = false;
+    }
+  }
+
+  function cerrar_modal_detalles() {
+    modal_detalles_abierto = false;
+    factura_detalles = null;
+    pedidos_relacionados = [];
+    conceptos_guardados = [];
+  }
+
+  function dinero_formato(monto) {
+    return Number(monto || 0).toLocaleString("es-MX", { style: "currency", currency: "MXN" });
+  }</script>
 
 <svelte:head>
   <title>Facturas Emitidas - Xenon</title>
@@ -460,6 +502,17 @@
                   </div>
                 </td>
                 <td class="der">
+                  {#if factura.es_publico_general}
+                    <button
+                      class="btn-accion-detalles"
+                      title="Ver detalles de la factura a público en general"
+                      on:click={() => abrir_modal_detalles(factura)}
+                      disabled={detalles_cargando}
+                    >
+                      <i class="material-icons">info</i>
+                      Ver Detalles
+                    </button>
+                  {/if}
                   {#if factura.status === "Vigente"}
                     <button
                       class="btn-accion-cancelar"
@@ -568,6 +621,125 @@
         <button class="btn-peligro" on:click={confirmar_cancelacion} disabled={cancelando}>
           <i class="material-icons">check</i>
           {cancelando ? "Cancelando..." : "Confirmar Cancelación SAT"}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<!-- Modal Detalles de Factura Público en General -->
+{#if modal_detalles_abierto && factura_detalles}
+  <div class="modal-overlay" on:click={cerrar_modal_detalles}>
+    <div class="modal-card modal-detalles-ancho" on:click|stopPropagation>
+      <div class="modal-header">
+        <div class="modal-titulo">
+          <i class="material-icons">info</i>
+          <h3>Detalles de Factura a Público en General</h3>
+        </div>
+        <button class="btn-cerrar" on:click={cerrar_modal_detalles}>
+          <i class="material-icons">close</i>
+        </button>
+      </div>
+
+      <div class="modal-body modal-detalles-body">
+        {#if detalles_cargando}
+          <div class="estado-cargando">
+            <i class="material-icons spin">hourglass_empty</i>
+            <p>Cargando detalles...</p>
+          </div>
+        {:else if pedidos_relacionados.length === 0 && conceptos_guardados.length === 0}
+          <div class="estado-vacio">
+            <i class="material-icons">info_outline</i>
+            <p>No hay datos disponibles para esta factura.</p>
+          </div>
+        {:else}
+          <!-- Resumen de Factura -->
+          <div class="detalles-resumen">
+            <div class="resumen-item">
+              <span class="label">Factura:</span>
+              <b>{factura_detalles.serie}-{factura_detalles.folio}</b>
+            </div>
+            <div class="resumen-item">
+              <span class="label">UUID:</span>
+              <code class="font-xs">{factura_detalles.uuid}</code>
+            </div>
+            <div class="resumen-item">
+              <span class="label">Total:</span>
+              <b class="text-verde">{dinero_formato(factura_detalles.total)}</b>
+            </div>
+          </div>
+
+          <!-- Tabla de Pedidos Relacionados -->
+          {#if pedidos_relacionados.length > 0}
+            <div class="detalles-seccion">
+              <h4 class="seccion-titulo">Pedidos Relacionados</h4>
+              <div class="tabla-contenedor">
+                <table class="tabla-detalles">
+                  <thead>
+                    <tr>
+                      <th>Folio</th>
+                      <th>Cliente</th>
+                      <th>Cantidad</th>
+                      <th>Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {#each pedidos_relacionados as pedido}
+                      <tr>
+                        <td><b>{pedido.folio || "-"}</b></td>
+                        <td>{pedido.cliente && pedido.cliente.nombre || "-"}</td>
+                        <td class="der">{pedido.cantidad_total || 0}</td>
+                        <td class="der"><b>{dinero_formato(pedido.total || 0)}</b></td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          {/if}
+
+          <!-- Tabla de Conceptos y Configuración de Pedimentos -->
+          {#if conceptos_guardados.length > 0}
+            <div class="detalles-seccion">
+              <h4 class="seccion-titulo">Conceptos y Configuración de Pedimentos</h4>
+              <div class="tabla-contenedor">
+                <table class="tabla-detalles">
+                  <thead>
+                    <tr>
+                      <th>Producto</th>
+                      <th>Cantidad</th>
+                      <th>Pedimentos Asociados</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {#each conceptos_guardados as concepto}
+                      <tr>
+                        <td><b>{concepto.producto && concepto.producto.descripcion || concepto.descripcion || "-"}</b></td>
+                        <td class="der">{concepto.cantidad || 0}</td>
+                        <td>
+                          {#if concepto.pedimentos && concepto.pedimentos.length > 0}
+                            <div class="pedimentos-lista">
+                              {#each concepto.pedimentos as ped}
+                                <span class="badge-pedimento">#{ped.numero_pedimento || ped} (Cant: {ped.cantidad || 0})</span>
+                              {/each}
+                            </div>
+                          {:else}
+                            <span class="text-gris">-</span>
+                          {/if}
+                        </td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          {/if}
+        {/if}
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn-secundario" on:click={cerrar_modal_detalles}>
+          Cerrar
         </button>
       </div>
     </div>
@@ -1031,6 +1203,26 @@
   .btn-archivo.xml:hover { background: #dcfce7; }
 
   /* Acciones */
+  .btn-accion-detalles {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #dbeafe;
+    color: #0284c7;
+    border: 1px solid #bfdbfe;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s;
+    margin-right: 4px;
+  }
+
+  .btn-accion-detalles:hover { background: #93c5fd; color: #0c4a6e; }
+  .btn-accion-detalles:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-accion-detalles i { font-size: 14px; }
+
   .btn-accion-cancelar {
     display: inline-flex;
     align-items: center;
@@ -1175,4 +1367,127 @@
   .font-mono { font-family: monospace; }
   .text-xs { font-size: 11px; }
   .text-gris { color: #64748b; font-size: 11px; }
+
+  /* Modal Detalles Factura Público en General */
+  .modal-detalles-ancho {
+    max-width: 1000px;
+  }
+
+  .modal-detalles-body {
+    max-height: 600px;
+    overflow-y: auto;
+  }
+
+  .estado-cargando,
+  .estado-vacio {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 40px 20px;
+    color: #64748b;
+    text-align: center;
+  }
+
+  .estado-cargando i { animation: spin 2s linear infinite; }
+
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  .detalles-resumen {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 10px;
+    background: #f8fafc;
+    padding: 14px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+  }
+
+  .resumen-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .resumen-item .label {
+    font-size: 11px;
+    color: #64748b;
+    text-transform: uppercase;
+    font-weight: 700;
+  }
+
+  .resumen-item b,
+  .resumen-item code {
+    font-size: 13px;
+    color: #0f172a;
+  }
+
+  .resumen-item code { font-family: monospace; word-break: break-all; }
+
+  .text-verde { color: #16a34a; }
+
+  .detalles-seccion {
+    margin-bottom: 20px;
+  }
+
+  .seccion-titulo {
+    font-size: 14px;
+    font-weight: 700;
+    color: #0f172a;
+    margin-bottom: 10px;
+  }
+
+  .tabla-contenedor {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    overflow-x: auto;
+  }
+
+  .tabla-detalles {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .tabla-detalles th {
+    background: #f8fafc;
+    padding: 10px;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 700;
+    color: #475569;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .tabla-detalles td {
+    padding: 10px;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 12px;
+  }
+
+  .tabla-detalles tbody tr:hover { background: #f8fafc; }
+
+  .tabla-detalles .der { text-align: right; }
+
+  .tabla-detalles .font-xs { font-size: 10px; }
+
+  .pedimentos-lista {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .badge-pedimento {
+    display: inline-block;
+    background: #dbeafe;
+    color: #0284c7;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 700;
+  }
+
 </style>

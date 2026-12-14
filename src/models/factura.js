@@ -60,7 +60,28 @@ var schema = new Schema({
     usuario: {
         id: { type: Schema.Types.ObjectId, ref: 'Usuario', default: null },
         nombre: { type: String, default: "" }
-    }
+    },
+    // Información de pedimentos para facturas a Público en General
+    pedimentos_globales: [{
+        numero_pedimento: { type: String, default: "" },
+        cantidad_total: { type: Number, default: 0 }
+    }],
+    // Desglose de pedimentos por pedido (auditoría y trazabilidad)
+    desglose_pedimentos: { type: Map, of: new Schema({
+        folio: { type: String, default: "" },
+        total: { type: Number, default: 0 },
+        productos: [{
+            producto_id: { type: Schema.Types.ObjectId, ref: 'Producto', default: null },
+            nombre: { type: String, default: "" },
+            cantidad: { type: Number, default: 0 },
+            precio: { type: Number, default: 0 }
+        }],
+        pedimentos: [{
+            numero_pedimento: { type: String, default: "" },
+            cantidad: { type: Number, default: 0 }
+        }]
+    }, { _id: false }), default: new Map() },
+    version_captura_pedimentos: { type: String, default: "v1.0" }
 });
 
 export var Factura = mongoose.model('Factura', schema);

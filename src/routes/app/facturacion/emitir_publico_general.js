@@ -1,11 +1,121 @@
 import { ConfiguracionFiscal } from "../../../models/configuracion_fiscal";
 import { Factura } from "../../../models/factura";
 import { Pedido } from "../../../models/pedido";
+import { Pedimento } from "../../../models/pedimento";
+import { Producto } from "../../../models/producto";
 import { construirCFDIGlobal40 } from "../../../services/cfdiXmlService";
 import { decryptText } from "../../../services/cryptoService";
 import { timbrarConCUCC } from "../../../services/cuccPacService";
 import { reservarFolioFiscal } from "../../../services/folioFiscalService";
 import * as accesos from "../accesos";
+
+// Recolecta y valida pedimentos consolidados una sola vez (evitando multiplicarlos por cada pedido)
+async function recolectarPedimentosGlobales(pedidos) {
+    const pedimentosPorNumero = new Map();
+    const pedimentosPorProductoId = new Map();
+    const desglosePedimentos = {};
+
+    const pedidoConPrep = pedidos.find(
+        p => p.factura_publica_general && Array.isArray(p.factura_publica_general.conceptos_consolidados) && p.factura_publica_general.conceptos_consolidados.length > 0
+    );
+
+    if (!pedidoConPrep) {
+        return {
+            error: "Los pedidos seleccionados no tienen datos guardados. Guarda los datos antes de timbrar.",
+            pedimentosConsolidados: null,
+            desglosePedimentos: null,
+            conceptosConsolidados: null
+        };
+    }
+
+    const conceptosConsolidados = pedidoConPrep.factura_publica_general.conceptos_consolidados;
+
+    // 1. Consolidar pedimentos globales UNA SOLA VEZ a partir de conceptos_consolidados
+    for (const concepto of conceptosConsolidados) {
+        if (concepto.origen === "importado" && Array.isArray(concepto.pedimentos)) {
+            const pIdStr = String(concepto.producto_id || "");
+            const listaPedsProducto = [];
+
+            for (const ped of concepto.pedimentos) {
+                const numPedimento = ped.numero_pedimento;
+                if (!numPedimento) {
+                    return {
+                        error: `No se encontró el número de pedimento para el producto ${concepto.nombre || pIdStr}`,
+                        pedimentosConsolidados: null,
+                        desglosePedimentos: null,
+                        conceptosConsolidados: null
+                    };
+                }
+
+                if (!pedimentosPorNumero.has(numPedimento)) {
+                    pedimentosPorNumero.set(numPedimento, {
+                        numero_pedimento: numPedimento,
+                        cantidad_total: 0
+                    });
+                }
+
+                const consolidado = pedimentosPorNumero.get(numPedimento);
+                consolidado.cantidad_total += Number(ped.cantidad || 0);
+
+                listaPedsProducto.push({
+                    numero_pedimento: numPedimento,
+                    cantidad: Number(ped.cantidad || 0)
+                });
+            }
+
+            if (pIdStr) {
+                pedimentosPorProductoId.set(pIdStr, listaPedsProducto);
+            }
+        }
+    }
+
+    // 2. Armar desglose por pedido usando las partidas reales de cada pedido
+    for (const pedido of pedidos) {
+        const infoDesglose = {
+            folio: String(pedido.folio || ""),
+            total: Number(pedido.total_pedido || 0),
+            productos: [],
+            pedimentos: []
+        };
+
+        const pedimentosEnPedido = new Set();
+        for (const item of (pedido.lista || [])) {
+            const prod = item && item.producto;
+            if (!prod || !prod._id) continue;
+            const pIdStr = String(prod._id);
+            const cantItem = Number(item.cantidad || 0);
+
+            infoDesglose.productos.push({
+                producto_id: prod._id,
+                nombre: prod.nombre || `Producto ${pIdStr}`,
+                cantidad: cantItem,
+                precio: Number(prod.precio || 0)
+            });
+
+            const pedsAsociados = pedimentosPorProductoId.get(pIdStr) || [];
+            for (const pa of pedsAsociados) {
+                if (!pedimentosEnPedido.has(pa.numero_pedimento)) {
+                    pedimentosEnPedido.add(pa.numero_pedimento);
+                    infoDesglose.pedimentos.push({
+                        numero_pedimento: pa.numero_pedimento,
+                        cantidad: cantItem
+                    });
+                }
+            }
+        }
+
+        desglosePedimentos[String(pedido._id)] = infoDesglose;
+    }
+
+    const pedimentosConsolidados = Array.from(pedimentosPorNumero.values());
+
+    return {
+        error: null,
+        pedimentosConsolidados,
+        desglosePedimentos,
+        conceptosConsolidados
+    };
+}
 
 export async function post(req, res) {
     if (accesos.esta_logueado(req) === false) {
@@ -47,6 +157,20 @@ export async function post(req, res) {
             return res.send({ ok: false, mensaje: "Ninguno de los pedidos seleccionados está pendiente de facturar." });
         }
 
+        // Recolectar y validar pedimentos consolidados
+        const {
+            pedimentosConsolidados,
+            desglosePedimentos,
+            conceptosConsolidados,
+            error
+        } = await recolectarPedimentosGlobales(pedidos);
+        
+        if (error) {
+            return res.send({ ok: false, mensaje: error });
+        }
+
+        console.log("📊 Pedimentos consolidados para CFDI:", JSON.stringify(pedimentosConsolidados, null, 2));
+
         const serieSolicitada = String(req.body.serie || "").trim().toUpperCase();
         const serie = serieSolicitada || "F";
         const folio = await reservarFolioFiscal(serie);
@@ -58,8 +182,10 @@ export async function post(req, res) {
         const meses = req.body.meses ? String(req.body.meses).padStart(2, "0") : String(ahora.getMonth() + 1).padStart(2, "0");
         const anio = req.body.anio ? String(req.body.anio) : String(ahora.getFullYear());
 
+        // ✨ MODIFICADO: Pasar pedimentos a construirCFDIGlobal40
         const comprobante = construirCFDIGlobal40({
             pedidos,
+            pedimentos: pedimentosConsolidados,
             emisor: {
                 rfc: config.emisor_rfc,
                 nombre: config.emisor_nombre,
@@ -99,6 +225,7 @@ export async function post(req, res) {
             status_pago: "pagada"
         };
 
+        // ✨ MODIFICADO: Guardar pedimentos y desglose
         const facturaDatos = {
             uuid: resultadoPAC.uuid,
             serie,
@@ -126,6 +253,12 @@ export async function post(req, res) {
             forma_pago: formaPago,
             status: "Vigente",
             fecha_emision: fechaEmision,
+            
+            // ✨ NUEVO: Información de pedimentos
+            pedimentos_globales: pedimentosConsolidados,
+            desglose_pedimentos: desglosePedimentos,
+            version_captura_pedimentos: "v1.0",
+            
             ...datosPago,
             usuario: {
                 id: req.user ? req.user._id : null,
@@ -135,6 +268,46 @@ export async function post(req, res) {
 
         const factura = new Factura(facturaDatos);
         await factura.save();
+
+        // Registrar descargos de pedimentos para control de inventario y saldos futuros
+        try {
+            const pedidoRefId = pedidos[0] ? pedidos[0]._id : null;
+            for (const concepto of (conceptosConsolidados || [])) {
+                if (concepto.origen === "importado" && Array.isArray(concepto.pedimentos)) {
+                    for (const p of concepto.pedimentos) {
+                        if (p.pedimento_id && Number(p.cantidad) > 0) {
+                            await Pedimento.updateOne(
+                                { _id: p.pedimento_id, "productos.producto": concepto.producto_id },
+                                {
+                                    $inc: { "productos.$.cantidad_facturada": Number(p.cantidad) },
+                                    $push: {
+                                        "productos.$.descargos": {
+                                            factura_id: factura._id,
+                                            pedido_id: pedidoRefId,
+                                            cantidad: Number(p.cantidad),
+                                            fecha: new Date(),
+                                            tipo: "facturacion"
+                                        }
+                                    }
+                                }
+                            ).exec();
+                        }
+                    }
+                }
+            }
+        } catch (errDescargo) {
+            console.error("Error al registrar descargo en pedimentos (Público en General):", errDescargo);
+        }
+
+        // 🔍 DEBUG: Logs de confirmación
+        console.log("🔍 [DEBUG emitir_publico_general.js] ============ FACTURA GLOBAL EMITIDA ============");
+        console.log(`UUID: ${resultadoPAC.uuid}, Serie: ${serie}, Folio: ${folio}`);
+        console.log(`Pedidos consolidados: ${pedidos.length}`);
+        console.log(`Pedimentos incluidos: ${pedimentosConsolidados.length}`);
+        if (pedimentosConsolidados.length > 0) {
+            console.log(`Pedimentos: ${pedimentosConsolidados.map(p => `"${p.numero_pedimento}" (${p.cantidad_total})`).join(", ")}`);
+        }
+        console.log("🔍 ================================================\n");
 
         // Actualizar todos los pedidos para marcarlos como facturados con el UUID
         const entradaFacturacion = {
@@ -163,14 +336,18 @@ export async function post(req, res) {
             }
         ).exec();
 
+        // ✨ NUEVO: Devolver información de pedimentos en respuesta
         return res.send({
             ok: true,
             mensaje: `Factura a Público en General timbrada exitosamente con Folio ${serie}-${folio}`,
             uuid: resultadoPAC.uuid,
             serie,
             folio,
+            factura_id: factura._id,
             total: comprobante.total,
-            pedidos_afectados: pedidos.length
+            pedidos_afectados: pedidos.length,
+            pedimentos_incluidos: pedimentosConsolidados.length,
+            pedimentos: pedimentosConsolidados
         });
     } catch (err) {
         console.error("Error en emitir_publico_general:", err);

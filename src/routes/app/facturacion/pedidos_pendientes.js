@@ -89,9 +89,12 @@ export async function post(req, res, next) {
 
         const traerTodos = req.body.todos === true || req.body.sin_paginar === true;
         const queryPedidos = Pedido.find(filtro)
-            .select("folio cliente.nombre total_pedido moneda status fecha fecha_entregado preparacion_factura.estado preparacion_factura.tipo")
-            .sort({ folio: -1 })
-            .lean();
+            .select("folio cliente.nombre total_pedido moneda status fecha fecha_entregado preparacion_factura.estado preparacion_factura.tipo preparacion_factura.conceptos lista")
+            .populate({
+                path: "lista.pedimento_origen",
+                select: "_id numero_pedimento"
+            })
+            .sort({ folio: -1 });
 
         if (!traerTodos) {
             queryPedidos.skip((pagina - 1) * por_pagina).limit(por_pagina);
@@ -99,7 +102,7 @@ export async function post(req, res, next) {
 
         const [total, pedidos, totalesAgregados] = await Promise.all([
             Pedido.countDocuments(filtro).exec(),
-            queryPedidos.exec(),
+            queryPedidos.lean().exec(),
             Pedido.aggregate([
                 { $match: filtro },
                 {

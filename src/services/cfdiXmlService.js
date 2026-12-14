@@ -31,6 +31,14 @@ function obtenerTasaIva(clave) {
         : 0;
 }
 
+function formatearNumeroPedimento(numero) {
+    const digitos = String(numero || "").replace(/\D/g, "");
+    if (!/^\d{15}$/.test(digitos)) {
+        return "";
+    }
+    return digitos.replace(/(\d{2})(\d{2})(\d{4})(\d{7})/, "$1  $2  $3  $4");
+}
+
 export function prepararConceptosCFDI(pedido, preparacion) {
     const conceptosPreparados = [];
 
@@ -233,7 +241,7 @@ export function construirCFDI40({ pedido, preparacion, emisor, serie, folio, fec
                 ? clasificacion.pedimentos
                 : (clasificacion.numero_pedimento ? [{ numero_pedimento: clasificacion.numero_pedimento }] : []);
             infoAduanera = listaPeds.map(p => {
-                const formateado = String(p.numero_pedimento || "").replace(/\D/g, "").replace(/(\d{2})(\d{2})(\d{4})(\d{7})/, "$1  $2  $3  $4");
+                const formateado = formatearNumeroPedimento(p.numero_pedimento);
                 return `<cfdi:InformacionAduanera NumeroPedimento="${escaparXml(formateado)}"/>`;
             }).join("");
         }
@@ -436,7 +444,7 @@ export function construirREP20({ pago, facturas, emisor, receptor, cuentaDestino
 }
 
 
-export function construirCFDIGlobal40({ pedidos, emisor, serie, folio, fecha, metodoPago = "PUE", formaPago = "01", periodicidad = "04", meses, anio }) {
+export function construirCFDIGlobal40({ pedidos, pedimentos = [], emisor, serie, folio, fecha, metodoPago = "PUE", formaPago = "01", periodicidad = "04", meses, anio }) {
     if (!Array.isArray(pedidos) || pedidos.length === 0) {
         throw new Error("Selecciona al menos un pedido para facturar a Público en General.");
     }
@@ -454,8 +462,21 @@ export function construirCFDIGlobal40({ pedidos, emisor, serie, folio, fecha, me
     const ivaAcum = redondearMoneda(totalEsperado - subtotalAcum);
     const totalFinal = redondearMoneda(subtotalAcum + ivaAcum);
 
+    // Generar nodos InformacionAduanera si hay pedimentos (validando 15 dígitos y formato oficial SAT)
+    let xmlInformacionAduanera = "";
+    if (Array.isArray(pedimentos) && pedimentos.length > 0) {
+        xmlInformacionAduanera = pedimentos.map(p => {
+            const formateado = formatearNumeroPedimento(p.numero_pedimento);
+            if (!formateado) {
+                throw new Error(`El pedimento "${p.numero_pedimento || ""}" no tiene los 15 dígitos requeridos por el SAT.`);
+            }
+            return `<cfdi:InformacionAduanera NumeroPedimento="${escaparXml(formateado)}"/>`;
+        }).join("");
+    }
+
     const trasladosConcepto = `<cfdi:Impuestos><cfdi:Traslados><cfdi:Traslado Base="${formatoImporte(subtotalAcum)}" Impuesto="002" TipoFactor="Tasa" TasaOCuota="0.160000" Importe="${formatoImporte(ivaAcum)}"/></cfdi:Traslados></cfdi:Impuestos>`;
-    const xmlConceptos = `<cfdi:Concepto ClaveProdServ="01010101" NoIdentificacion="VENTA" Cantidad="1.000000" ClaveUnidad="ACT" Descripcion="Venta" ValorUnitario="${formatoImporte(subtotalAcum)}" Importe="${formatoImporte(subtotalAcum)}" ObjetoImp="02">${trasladosConcepto}</cfdi:Concepto>`;
+    // Orden obligatorio XSD CFDI 4.0: primero cfdi:Impuestos, después cfdi:InformacionAduanera
+    const xmlConceptos = `<cfdi:Concepto ClaveProdServ="01010101" NoIdentificacion="VENTA" Cantidad="1.000000" ClaveUnidad="ACT" Descripcion="Venta" ValorUnitario="${formatoImporte(subtotalAcum)}" Importe="${formatoImporte(subtotalAcum)}" ObjetoImp="02">${trasladosConcepto}${xmlInformacionAduanera}</cfdi:Concepto>`;
 
     const fechaCfdi = fecha || new Date();
     const anioCalculado = anio ? String(anio) : String(fechaCfdi.getFullYear());

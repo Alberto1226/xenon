@@ -84,7 +84,7 @@ export async function post(req, res, next) {
         } catch (err) {
             const esDefinitivo = Boolean(err.definitivo || /^(CRP|CFDI|\d{3}|Error|Rechazo)/i.test(err.message || ""));
             const estado = esDefinitivo ? "fallido" : "requiere_revision";
-            await Pago.updateOne({ _id: pagoId, "rep.estado": "emitiendo" }, { $set: { "rep.estado": estado, "rep.error": err.message, "rep.xml_generado": rep ? rep.xml : "" } }).exec();
+            await Pago.updateOne({ _id: pagoId, "rep.estado": "emitiendo" }, { $set: { "rep.estado": estado, "rep.error": err.message } }).exec();
             bloqueado = false;
             return res.send({
                 ok: false,
@@ -108,7 +108,6 @@ export async function post(req, res, next) {
                 "rep.serie": serie,
                 "rep.folio": folio,
                 "rep.error": "",
-                "rep.xml_timbrado": resultadoPAC.xmlTimbrado || "",
                 "rep.fecha_timbrado": new Date()
             }
         }).exec();

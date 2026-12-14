@@ -1,5 +1,6 @@
 import { ConfiguracionFiscal } from "../../../../models/configuracion_fiscal";
-import { FolioConfig } from "../../../../models/folio_config";
+import { FolioFiscalConfig } from "../../../../models/folio_fiscal_config";
+import { asegurarMigracionFoliosFiscales } from "../../../../services/folioFiscalService";
 import * as accesos from "../../accesos";
 import { decryptText } from "../../../../services/cryptoService";
 
@@ -24,7 +25,8 @@ export async function get(req, res, next) {
             await config.save();
         }
 
-        let folios = await FolioConfig.find().exec();
+        await asegurarMigracionFoliosFiscales();
+        let folios = await FolioFiscalConfig.find().sort({ serie: 1 }).exec();
 
         // Convertir a objeto JS y ocultar la contraseña real
         let configObj = config.toObject();

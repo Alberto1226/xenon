@@ -2,7 +2,8 @@ import { Pedido } from "../../../models/pedido";
 import { Cliente } from "../../../models/cliente";
 import { Pedimento } from "../../../models/pedimento";
 import { ConfiguracionFiscal } from "../../../models/configuracion_fiscal";
-import { FolioConfig } from "../../../models/folio_config";
+import { FolioFiscalConfig } from "../../../models/folio_fiscal_config";
+import { asegurarMigracionFoliosFiscales } from "../../../services/folioFiscalService";
 import { Producto } from "../../../models/producto";
 import { obtenerDatosFiscalesProducto } from "../../../services/validarConfiguracionFiscalProducto";
 import { ConfiguracionFacturacion } from "../../../models/configuracion_facturacion";
@@ -26,7 +27,8 @@ export async function post(req, res, next) {
             ? await Cliente.findById(pedido.cliente.id).lean().exec()
             : null;
         const configuracion = await ConfiguracionFiscal.findOne().select("ambiente").lean().exec();
-        const folios = await FolioConfig.find().sort({ serie: 1 }).lean().exec();
+        await asegurarMigracionFoliosFiscales();
+        const folios = await FolioFiscalConfig.find().sort({ serie: 1 }).lean().exec();
         const configFacturacion = await ConfiguracionFacturacion.findOne().select("requerir_pedimentos").lean().exec();
         const requerirPedimentos = true; // Origen y pedimento siempre se solicitan; InformacionAduanera solo aplica a productos importados.
         const productoIds = (pedido.lista || [])

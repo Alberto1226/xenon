@@ -1,5 +1,5 @@
 import { ConfiguracionFiscal } from "../../../../models/configuracion_fiscal";
-import { FolioConfig } from "../../../../models/folio_config";
+import { FolioFiscalConfig } from "../../../../models/folio_fiscal_config";
 import * as accesos from "../../accesos";
 import { encryptText, decryptText, obtenerClientSecret } from "../../../../services/cryptoService";
 import { obtenerOAuthToken, actualizarPerfilCUCC } from "../../../../services/cuccApiService";
@@ -73,13 +73,18 @@ export async function post(req, res, next) {
         config.fecha_actualizacion = new Date();
         await config.save();
 
-        // Actualizar FolioConfigs si se proporcionaron
+        // Actualizar FolioFiscalConfigs si se proporcionaron (aislado de folios de pedidos)
         if (Array.isArray(folios)) {
             for (let f of folios) {
                 if (f.serie) {
-                    await FolioConfig.findOneAndUpdate(
-                        { serie: f.serie },
-                        { folio_siguiente: parseInt(f.folio_siguiente || 1) },
+                    const serieNorm = String(f.serie).trim().toUpperCase();
+                    await FolioFiscalConfig.findOneAndUpdate(
+                        { serie: serieNorm },
+                        {
+                            serie: serieNorm,
+                            tipo: f.tipo || "Factura",
+                            folio_siguiente: Math.max(1, parseInt(f.folio_siguiente || 1, 10) || 1)
+                        },
                         { upsert: true, new: true }
                     );
                 }
